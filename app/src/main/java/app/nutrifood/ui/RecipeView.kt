@@ -140,9 +140,18 @@ fun RecipeScreen(vm: AppViewModel, id: String) {
             }
             Column(Modifier.padding(horizontal = 20.dp)) {
                 Text(r.title, fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
+                r.altTitle?.let { Text("≈ $it (traduction automatique du nom)", fontSize = 14.sp, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, color = c.onSurfaceVariant) }
                 val meta = listOfNotNull(r.kinds.firstOrNull(), r.origins.firstOrNull()?.let { "Cuisine $it" + (r.origins.getOrNull(1)?.let { reg -> " ($reg)" } ?: "") }, r.minutes?.let { Quantities.formatDuration(it * 60) }) + r.tags
                 if (meta.isNotEmpty()) Text(meta.joinToString(" · "), fontSize = 14.sp, color = c.onSurfaceVariant)
                 r.description?.let { Text(it, fontSize = 15.sp, modifier = Modifier.padding(top = 8.dp)) }
+                // Mes allergies et mon régime
+                val profile by vm.app.profile.profile.collectAsStateWithLifecycle()
+                val lines = remember(r) { r.ingredients.map { it.text + " " + it.keys.joinToString(" ") } }
+                val mine = remember(r, profile) { app.nutrifood.data.Dietary.allergensIn(lines).intersect(profile.allergies) }
+                val dietOk = remember(r, profile) { app.nutrifood.data.Dietary.fitsDiet(lines, r.tags, profile.diet) }
+                if (mine.isNotEmpty()) app.nutrifood.ui.TipRow(app.nutrifood.data.Tip(app.nutrifood.data.Tip.Level.BAD,
+                    "Contient : " + mine.joinToString(", ") { it.label.lowercase() } + " (tes allergies)"))
+                if (!dietOk) app.nutrifood.ui.TipRow(app.nutrifood.data.Tip(app.nutrifood.data.Tip.Level.WARN, "Pas ${profile.diet.label.lowercase()} d'après ses ingrédients"))
 
                 // Valeurs nutritionnelles estimées
                 estimate?.takeIf { it.known * 2 >= it.total && it.known >= 2 && (it.perServing.kcal ?: 0.0) > 0 }?.let { e ->
@@ -203,6 +212,9 @@ fun RecipeScreen(vm: AppViewModel, id: String) {
                     Text(when {
                         r.own -> "Source : $url"
                         r.id.startsWith("en-") -> "Recette du Cookbook de Wikibooks (licence CC BY-SA), traduite automatiquement de l'anglais : voir l'original"
+                        r.id.startsWith("es-") -> "Recette de Wikilibros (licence CC BY-SA), traduite automatiquement de l'espagnol : voir l'original"
+                        r.id.startsWith("it-") -> "Recette de Wikibooks en italien (licence CC BY-SA), traduite automatiquement : voir l'original"
+                        r.id.startsWith("de-") -> "Recette du Kochbuch de Wikibooks (licence CC BY-SA), traduite automatiquement de l'allemand : voir l'original"
                         else -> "Recette de Wikilivres (licence CC BY-SA) : voir la page d'origine"
                     }, fontSize = 13.sp, color = c.primary,
                         modifier = Modifier.padding(top = 16.dp).clickable { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) })

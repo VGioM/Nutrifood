@@ -60,6 +60,10 @@ object Ciqual {
             .take(limit).toList()
     }
 
+    /** Parmi les aliments qui correspondent : celui qui commence par le mot cherché, puis l'aliment de base, puis le nom le plus court. */
+    fun pick(hits: List<CiqualFood>, part: List<String>): CiqualFood = hits.minWith(compareBy<CiqualFood>({ if (it.words.firstOrNull() == part[0]) 0 else 1 },
+        { if (raw(it.name)) 0 else 1 }, { it.name.length }, { it.code }))
+
     /** « cru », « nature » : l'aliment de base plutôt qu'une préparation. */
     private fun raw(name: String) = Regex("""\b(cru|crue|nature|frais|fraîche|entier)\b""", RegexOption.IGNORE_CASE).containsMatchIn(name)
 
@@ -71,8 +75,7 @@ object Ciqual {
         for (n in q.size downTo 1) {
             val part = q.take(n)
             val hits = foods.filter { f -> part.all { w -> f.words.any { it == w || it.startsWith(w) && it.length - w.length <= 2 } } }
-            if (hits.isNotEmpty()) return hits.minWith(compareBy<CiqualFood>({ if (it.words.firstOrNull() == part[0]) 0 else 1 },
-                { if (raw(it.name)) 0 else 1 }, { it.name.length }))
+            if (hits.isNotEmpty()) return pick(hits, part)
         }
         return null
     }
@@ -93,6 +96,12 @@ data class Product(
     val additives: List<String>,
     val categories: List<String>, // étiquettes Open Food Facts (« en:yogurts »), de la plus générale à la plus précise
     val servingGrams: Double?,
+    val allergenTags: List<String> = emptyList(), // « en:milk »
+    val traces: List<String> = emptyList(),       // traces éventuelles, « en:nuts »
+    val ecoScore: String? = null,                 // Green-Score : a-plus, a…f
+    val palmOil: Boolean? = null,
+    val vegan: Boolean? = null,
+    val vegetarian: Boolean? = null,
 ) {
     companion object {
         private val allergenNames = mapOf(
@@ -125,6 +134,11 @@ data class Product(
                 additives = tags("additives_tags").map { it.substringAfter(':').uppercase(Locale.ROOT) },
                 categories = tags("categories_tags"),
                 servingGrams = p.optDouble("serving_quantity").takeIf { !it.isNaN() && it > 0 },
+                allergenTags = tags("allergens_tags"), traces = tags("traces_tags"),
+                ecoScore = (p.optString("ecoscore_grade").ifBlank { p.optString("environmental_score_grade") }).lowercase(Locale.ROOT).takeIf { it in setOf("a-plus", "a", "b", "c", "d", "e", "f") },
+                palmOil = tags("ingredients_analysis_tags").let { t -> when { "en:palm-oil" in t -> true; "en:palm-oil-free" in t -> false; else -> null } },
+                vegan = tags("ingredients_analysis_tags").let { t -> when { "en:vegan" in t -> true; "en:non-vegan" in t -> false; else -> null } },
+                vegetarian = tags("ingredients_analysis_tags").let { t -> when { "en:vegetarian" in t -> true; "en:non-vegetarian" in t -> false; else -> null } },
             )
         }
 
@@ -134,6 +148,8 @@ data class Product(
             put("n", p.per100.toJson()); p.ingredients?.let { put("ing", it) }
             put("all", JSONArray(p.allergens)); put("add", JSONArray(p.additives)); put("cat", JSONArray(p.categories))
             p.servingGrams?.let { put("serv", it) }
+            put("allt", JSONArray(p.allergenTags)); put("tr", JSONArray(p.traces)); p.ecoScore?.let { put("eco", it) }
+            p.palmOil?.let { put("palm", it) }; p.vegan?.let { put("vegan", it) }; p.vegetarian?.let { put("veg", it) }
         }
 
         fun fromJson(o: JSONObject): Product {
@@ -141,7 +157,9 @@ data class Product(
             return Product(o.getString("b"), o.getString("name"), o.optString("brand").ifBlank { null }, o.optString("qty").ifBlank { null },
                 o.optString("img").ifBlank { null }, o.optString("ns").ifBlank { null }, o.optInt("nova").takeIf { it in 1..4 },
                 Nutrients.fromJson(o.optJSONObject("n")), o.optString("ing").ifBlank { null }, list("all"), list("add"), list("cat"),
-                o.optDouble("serv").takeIf { !it.isNaN() })
+                o.optDouble("serv").takeIf { !it.isNaN() }, list("allt"), list("tr"), o.optString("eco").ifBlank { null },
+                if (o.has("palm")) o.optBoolean("palm") else null, if (o.has("vegan")) o.optBoolean("vegan") else null,
+                if (o.has("veg")) o.optBoolean("veg") else null)
         }
     }
 }
@@ -216,11 +234,15 @@ object RecipeNutrition {
     /** Valeurs d'une portion, et la part des ingrédients reconnus (pour dire si l'estimation est fiable). */
     data class Estimate(val perServing: Nutrients, val servings: Int, val known: Int, val total: Int, val parts: List<Part>)
 
-    fun estimate(recipe: Recipe, foods: List<CiqualFood>): Estimate {
+    fun estimate(recipe: Recipe, foods: List<CiqualFood>): Estimate = estimate(recipe) { Ciqual.bestMatch(foods, it) }
+
+    fun estimate(recipe: Recipe, index: CiqualIndex): Estimate = estimate(recipe) { index.bestMatch(it) }
+
+    private fun estimate(recipe: Recipe, match: (String) -> CiqualFood?): Estimate {
         val parts = recipe.ingredients.map { l ->
             val (g, what) = parseLine(l.text)
             val name = l.keys.firstOrNull() ?: what.substringBefore(',').substringBefore('(')
-            Part(l.text, g, if (g != null) Ciqual.bestMatch(foods, name) else null)
+            Part(l.text, g, if (g != null) match(name) else null)
         }
         val total = parts.filter { it.grams != null && it.food != null }.fold(Nutrients()) { acc, p -> acc + p.food!!.per100.times(p.grams!!) }
         val n = (recipe.servings ?: 4).coerceAtLeast(1)

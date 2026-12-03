@@ -16,8 +16,10 @@ camerax = "1.5.1"
 zxing = "3.5.3"
 coil = "3.6.3"
 onnx = "1.32.0"
+healthconnect = "1.1.0"
 
 [libraries]
+health-connect = { module = "androidx.health.connect:connect-client", version.ref = "healthconnect" }
 camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camerax" }
 camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camerax" }
 camera-view = { module = "androidx.camera:camera-view", version.ref = "camerax" }

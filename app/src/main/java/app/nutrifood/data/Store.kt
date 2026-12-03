@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import org.json.JSONArray
@@ -43,8 +44,12 @@ class RecipeStore(private val context: Context) {
     private val _favorites = MutableStateFlow(prefs.getStringSet("fav", emptySet()).orEmpty())
     val favorites: StateFlow<Set<String>> = _favorites.asStateFlow()
 
-    suspend fun load() = withContext(Dispatchers.IO) {
-        if (_all.value != null) return@withContext
+    private val loading = kotlinx.coroutines.sync.Mutex()
+
+    suspend fun load() = withContext(Dispatchers.IO) { loading.withLock { loadOnce() } }
+
+    private fun loadOnce() {
+        if (_all.value != null) return
         _own.value = runCatching { RecipeJson.decodeAll(ownFile.readText()) }.getOrDefault(emptyList())
         publish()
     }
@@ -52,7 +57,8 @@ class RecipeStore(private val context: Context) {
     private fun publish() {
         val own = _own.value
         val ids = own.map { it.id }.toSet()
-        _all.value = (own + builtIn.filter { it.id !in ids }).sortedBy { Text.norm(it.title) }
+        // Clé de tri calculée une fois par recette (pas à chaque comparaison : 30 fois plus rapide)
+        _all.value = (own + builtIn.filter { it.id !in ids }).map { Text.norm(it.title) to it }.sortedBy { it.first }.map { it.second }
     }
 
     fun get(id: String): Recipe? = _all.value?.firstOrNull { it.id == id }
@@ -103,6 +109,63 @@ class RecipeStore(private val context: Context) {
         }
         WebRecipe.fromHtml(html, url) ?: throw java.io.IOException("Pas de recette lisible sur cette page.")
     }
+}
+
+/**
+ * Valeurs par portion, allergènes et régime de chaque recette : calculés une fois en arrière-plan
+ * (quelques secondes), puis gardés dans un fichier jusqu'au prochain changement des recettes.
+ */
+class RecipeFactsStore(private val context: Context, private val recipes: RecipeStore, private val foods: Foods) {
+    private val _facts = MutableStateFlow<Map<String, RecipeFacts>?>(null)
+    val facts: StateFlow<Map<String, RecipeFacts>?> = _facts.asStateFlow()
+    private val mutex = kotlinx.coroutines.sync.Mutex()
+
+    suspend fun ensure(): Map<String, RecipeFacts> = mutex.withLock {
+        _facts.value?.let { return it }
+        // Un seul fil, et pas tout de suite : la liste des recettes s'affiche d'abord
+        withContext(Dispatchers.Default.limitedParallelism(1)) {
+            recipes.load()
+            kotlinx.coroutines.delay(3000)
+            val list = recipes.all.value.orEmpty()
+            val version = "${app.nutrifood.BuildConfig.VERSION_CODE}-${list.size}-${list.sumOf { it.id.hashCode().toLong() }}"
+            val file = File(context.filesDir, "recettes-valeurs.json")
+            val cached = runCatching { JSONObject(file.readText()).takeIf { it.optString("v") == version } }.getOrNull()
+            val map = HashMap<String, RecipeFacts>()
+            if (cached != null) {
+                val o = cached.getJSONObject("r")
+                o.keys().forEach { id ->
+                    val a = o.getJSONArray(id)
+                    fun d(i: Int) = if (a.isNull(i)) null else a.getDouble(i)
+                    map[id] = RecipeFacts(d(0), d(1), d(2), d(3), a.getBoolean(4),
+                        a.getString(5).split(',').mapNotNull { n -> Allergen.entries.firstOrNull { it.name == n } }.toSet(), a.getBoolean(6), a.getBoolean(7))
+                }
+            }
+            val index = CiqualIndex(foods.all)
+            val missing = list.filter { it.id !in map }
+            missing.forEach { r ->
+                val e = RecipeNutrition.estimate(r, index)
+                val lines = r.ingredients.map { it.text + " " + it.keys.joinToString(" ") }
+                map[r.id] = RecipeFacts(e.perServing.kcal, e.perServing.proteins, e.perServing.carbs, e.perServing.fat,
+                    e.known >= 2 && e.known * 2 >= e.total, Dietary.allergensIn(lines),
+                    Dietary.fitsDiet(lines, r.tags, Diet.VEGETARIAN), Dietary.fitsDiet(lines, r.tags, Diet.VEGAN))
+            }
+            if (missing.isNotEmpty()) runCatching {
+                val o = JSONObject()
+                map.forEach { (id, f) ->
+                    o.put(id, JSONArray().put(f.kcal ?: JSONObject.NULL).put(f.proteins ?: JSONObject.NULL).put(f.carbs ?: JSONObject.NULL).put(f.fat ?: JSONObject.NULL)
+                        .put(f.reliable).put(f.allergens.joinToString(",") { it.name }).put(f.vegetarian).put(f.vegan))
+                }
+                val tmp = File(file.parentFile, file.name + ".tmp")
+                tmp.writeText(JSONObject().put("v", version).put("r", o).toString())
+                tmp.renameTo(file)
+            }
+            _facts.value = map
+            map
+        }
+    }
+
+    /** Une recette ajoutée ou modifiée : ses valeurs sont recalculées. */
+    fun invalidate() { _facts.value = null }
 }
 
 /** Table Ciqual, chargée à la première recherche. */
@@ -179,6 +242,18 @@ class Db(context: Context) : SQLiteOpenHelper(context, "nutrifood.db", null, 1) 
         readableDatabase.rawQuery("SELECT id, meal, name, grams, json, source FROM journal WHERE day = ? ORDER BY meal, added", arrayOf(day.toString())).use { c ->
             while (c.moveToNext()) out += JournalEntry(c.getLong(0), day, c.getInt(1), c.getString(2), c.getDouble(3),
                 Nutrients.fromJson(JSONObject(c.getString(4))), c.getString(5))
+        }
+        return out
+    }
+
+    /** Totaux de chaque jour entre [from] et [to]. */
+    fun totalsByDay(from: LocalDate, to: LocalDate): Map<LocalDate, Nutrients> {
+        val out = HashMap<LocalDate, Nutrients>()
+        readableDatabase.rawQuery("SELECT day, json FROM journal WHERE day BETWEEN ? AND ?", arrayOf(from.toString(), to.toString())).use { c ->
+            while (c.moveToNext()) {
+                val d = LocalDate.parse(c.getString(0))
+                out[d] = (out[d] ?: Nutrients()) + Nutrients.fromJson(JSONObject(c.getString(1)))
+            }
         }
         return out
     }
@@ -285,7 +360,7 @@ class Goals(context: Context) {
 /** Open Food Facts : fiche d'un produit, et produits mieux notés de la même catégorie. */
 object OpenFoodFacts {
     private const val FIELDS = "product_name,product_name_fr,generic_name,generic_name_fr,brands,quantity,image_front_url,image_url,nutriscore_grade," +
-        "nova_group,nutriments,ingredients_text,ingredients_text_fr,allergens_tags,additives_tags,categories_tags,serving_quantity"
+        "nova_group,nutriments,ingredients_text,ingredients_text_fr,allergens_tags,additives_tags,categories_tags,serving_quantity,traces_tags,ecoscore_grade,environmental_score_grade,ingredients_analysis_tags"
 
     private fun get(url: String): JSONObject = Http.client.newCall(Request.Builder().url(url).header("User-Agent", Http.userAgent).build()).execute().use { r ->
         if (r.code == 404) return JSONObject().put("status", 0)

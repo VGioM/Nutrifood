@@ -110,12 +110,13 @@ class LogicTest {
         val json = JSONObject("""{"status":1,"product":{"product_name_fr":"Yaourt nature","brands":"Marque A, Autre","quantity":"4 x 125 g",
             "image_front_url":"https://img/1.jpg","nutriscore_grade":"A","nova_group":1,"serving_quantity":"125",
             "nutriments":{"energy-kcal_100g":60,"proteins_100g":4,"carbohydrates_100g":5,"sugars_100g":5,"fat_100g":3,"saturated-fat_100g":2,"salt_100g":0.1},
-            "allergens_tags":["en:milk"],"additives_tags":["en:e330"],"categories_tags":["en:dairies","en:yogurts"],"ingredients_text_fr":"Lait, ferments"}}""")
+            "allergens_tags":["en:milk"],"additives_tags":["en:e330"],"ecoscore_grade":"a-plus","ingredients_analysis_tags":["en:palm-oil-free","en:vegetarian"],"categories_tags":["en:dairies","en:yogurts"],"ingredients_text_fr":"Lait, ferments"}}""")
         val p = Product.fromOff("3017620422003", json)!!
         assertEquals("Yaourt nature", p.name); assertEquals("Marque A", p.brand); assertEquals("a", p.nutriScore); assertEquals(1, p.nova)
         assertEquals(60.0, p.per100.kcal!!, 0.0); assertEquals(listOf("lait"), p.allergens); assertEquals(listOf("E330"), p.additives)
         assertEquals(125.0, p.servingGrams!!, 0.0)
         assertEquals(listOf("en:dairies", "en:yogurts"), p.categories)
+        assertEquals("a-plus", p.ecoScore); assertEquals(false, p.palmOil); assertEquals(true, p.vegetarian); assertNull(p.vegan)
         assertEquals(p, Product.fromJson(Product.toJson(p)))
         assertNull(Product.fromOff("1", JSONObject("""{"status":0}""")))
         assertTrue(Levels.validBarcode("3017620422003")); assertFalse(Levels.validBarcode("3017620422004"))
@@ -143,5 +144,95 @@ class LogicTest {
         assertEquals(0.099975586f, app.nutrifood.ai.halfToFloat(0x2E66), 1e-7f)
         assertEquals(5.9604645e-8f, app.nutrifood.ai.halfToFloat(0x0001), 1e-12f)
         assertEquals(0f, app.nutrifood.ai.halfToFloat(0x0000), 0f)
+    }
+
+    /** Code-barres dessiné par ZXing, en niveaux de gris, avec une marge blanche. */
+    private fun barcodeImage(code: String, w: Int, h: Int): ByteArray {
+        val m = com.google.zxing.oned.EAN13Writer().encode(code, com.google.zxing.BarcodeFormat.EAN_13, w - 80, h - 80)
+        return ByteArray(w * h) { i -> val x = i % w - 40; val y = i / w - 40
+            if (x in 0 until m.width && y in 0 until m.height && m.get(x, y)) 0 else 0xF0.toByte() }
+    }
+
+    @Test fun barcodeFromCamera() {
+        val code = "3017620422003"
+        val dec = app.nutrifood.data.BarcodeDecoder()
+        val w = 640; val h = 240
+        val upright = barcodeImage(code, w, h)
+        assertEquals(code, dec.decode(upright, w, h, w, 0))
+        // Image du capteur tournée d'un quart de tour (code horizontal à l'écran, vertical dans l'image), lignes remplies jusqu'à 256
+        val sensor = app.nutrifood.data.BarcodeDecoder.rotate(upright, w, h, 270); val sw = h; val sh = w
+        val stride = 256
+        val padded = ByteArray(stride * sh).also { d -> for (r in 0 until sh) System.arraycopy(sensor, r * sw, d, r * stride, sw) }
+        assertEquals(code, dec.decode(padded, sw, sh, stride, 90))
+        // Même sans indication de rotation (téléphone tenu autrement) : essayé dans les deux sens
+        assertEquals(code, dec.decode(padded, sw, sh, stride, 0))
+        // Image sans code : rien
+        assertNull(dec.decode(ByteArray(w * h) { 0x80.toByte() }, w, h, w, 0))
+        // Rotations : 4 quarts de tour = image d'origine
+        var img = upright; var iw = w; var ih = h
+        repeat(4) { img = app.nutrifood.data.BarcodeDecoder.rotate(img, iw, ih, 90); val t = iw; iw = ih; ih = t }
+        assertTrue(img.contentEquals(upright))
+        // Le même décodeur sert pour plusieurs images de suite (tampons réutilisés)
+        repeat(3) { assertEquals(code, dec.decode(padded, sw, sh, stride, 90)) }
+    }
+
+    @Test fun dailyTargets() {
+        val me = app.nutrifood.data.Profile(app.nutrifood.data.Sex.MALE, 30, 180, 80.0, app.nutrifood.data.Activity.MODERATE, app.nutrifood.data.Goal.MAINTAIN)
+        // Mifflin-St Jeor : 10×80 + 6,25×180 − 5×30 + 5 = 1 780 ; × 1,55 = 2 759
+        assertEquals(1780.0, app.nutrifood.data.Targets.bmr(me)!!, 0.01)
+        val keep = app.nutrifood.data.Targets.compute(me)!!
+        assertEquals(2760, keep.kcal); assertEquals(96, keep.proteins)
+        val lose = app.nutrifood.data.Targets.compute(me.copy(goal = app.nutrifood.data.Goal.LOSE))!!
+        assertEquals(2260, lose.kcal); assertEquals(144, lose.proteins)
+        val muscle = app.nutrifood.data.Targets.compute(me.copy(goal = app.nutrifood.data.Goal.MUSCLE))!!
+        assertEquals(3060, muscle.kcal); assertEquals(160, muscle.proteins)
+        // Les macros font bien le total de calories (à l'arrondi près)
+        assertEquals(keep.kcal.toDouble(), keep.proteins * 4.0 + keep.carbs * 4.0 + keep.fat * 9.0, 15.0)
+        // Jamais trop bas : petite femme sédentaire qui veut maigrir
+        val small = app.nutrifood.data.Profile(app.nutrifood.data.Sex.FEMALE, 60, 150, 45.0, app.nutrifood.data.Activity.SEDENTARY, app.nutrifood.data.Goal.LOSE)
+        assertEquals(1200, app.nutrifood.data.Targets.compute(small)!!.kcal)
+        assertNull(app.nutrifood.data.Targets.compute(app.nutrifood.data.Profile()))
+        // Profil enregistré puis relu
+        val full = me.copy(allergies = setOf(app.nutrifood.data.Allergen.MILK, app.nutrifood.data.Allergen.NUTS), diet = app.nutrifood.data.Diet.VEGETARIAN)
+        assertEquals(full, app.nutrifood.data.Profile.fromJson(full.toJson()))
+    }
+
+    @Test fun allergensAndDiets() {
+        val D = app.nutrifood.data.Dietary
+        assertEquals(setOf(app.nutrifood.data.Allergen.MILK, app.nutrifood.data.Allergen.GLUTEN, app.nutrifood.data.Allergen.EGGS), D.allergensIn(listOf("200 g de farine", "50 g de beurre", "2 œufs")))
+        assertEquals(setOf(app.nutrifood.data.Allergen.PEANUTS), D.allergensIn(listOf("2 c. à soupe de beurre de cacahuète")))
+        assertEquals(emptySet<Any>(), D.allergensIn(listOf("40 cl de lait de coco", "1 poivron jaune", "noix de coco râpée")))
+        assertEquals(setOf(app.nutrifood.data.Allergen.NUTS), D.allergensIn(listOf("100 g de noix de cajou")))
+        assertTrue(D.fitsDiet(listOf("200 g de riz", "1 oignon"), emptyList(), app.nutrifood.data.Diet.VEGETARIAN))
+        assertFalse(D.fitsDiet(listOf("200 g de lardons"), emptyList(), app.nutrifood.data.Diet.VEGETARIAN))
+        assertFalse(D.fitsDiet(listOf("3 œufs"), emptyList(), app.nutrifood.data.Diet.VEGAN))
+        assertTrue(D.fitsDiet(listOf("40 cl de lait de coco", "tofu"), emptyList(), app.nutrifood.data.Diet.VEGAN))
+    }
+
+    @Test fun productAdvice() {
+        val nutella = Product("1", "Pâte à tartiner", null, null, null, "e", 4,
+            app.nutrifood.data.Nutrients(539.0, 6.3, 57.5, 56.3, 30.9, 10.6, 0.0, 0.1), null, emptyList(), emptyList(), emptyList(), null,
+            allergenTags = listOf("en:milk", "en:nuts", "en:soybeans"), traces = listOf("en:peanuts"), palmOil = true, vegan = false, vegetarian = true)
+        val me = app.nutrifood.data.Profile(goal = app.nutrifood.data.Goal.LOSE,
+            allergies = setOf(app.nutrifood.data.Allergen.NUTS, app.nutrifood.data.Allergen.PEANUTS))
+        val tips = app.nutrifood.data.Advice.product(nutella, me)
+        assertEquals(app.nutrifood.data.Tip.Level.BAD, tips.first().level)
+        assertTrue(tips.first().text.contains("fruits à coque"))
+        assertTrue(tips.any { it.text.contains("traces de arachides") })
+        assertTrue(tips.any { it.text.contains("Riche en sucres") })
+        assertTrue(tips.any { it.text.contains("huile de palme") })
+        assertTrue(tips.any { it.text.contains("Ultra-transformé") })
+        val skyr = Product("2", "Skyr", null, null, null, "a", 1, app.nutrifood.data.Nutrients(60.0, 11.0, 4.0, 4.0, 0.2, 0.1, 0.0, 0.1),
+            null, emptyList(), emptyList(), emptyList(), null)
+        val muscle = app.nutrifood.data.Advice.product(skyr, app.nutrifood.data.Profile(goal = app.nutrifood.data.Goal.MUSCLE))
+        assertTrue(muscle.all { it.level == app.nutrifood.data.Tip.Level.GOOD })
+        assertTrue(muscle.any { it.text.contains("protéines") })
+    }
+
+    @Test fun fastCiqualMatchIsIdentical() {
+        val idx = app.nutrifood.data.CiqualIndex(foods)
+        for (q in listOf("farine", "pommes", "banane", "œufs", "pomme de terre", "safran", "farine de blé")) {
+            assertEquals(q, Ciqual.bestMatch(foods, q)?.code, idx.bestMatch(q)?.code)
+        }
     }
 }

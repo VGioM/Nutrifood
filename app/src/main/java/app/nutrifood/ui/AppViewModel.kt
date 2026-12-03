@@ -17,6 +17,8 @@ import app.nutrifood.data.Levels
 import app.nutrifood.data.Nutrients
 import app.nutrifood.data.OpenFoodFacts
 import app.nutrifood.data.Planned
+import app.nutrifood.data.Profile
+import app.nutrifood.data.Targets
 import app.nutrifood.data.Product
 import app.nutrifood.data.Quantities
 import app.nutrifood.data.Recipe
@@ -42,6 +44,8 @@ sealed interface Screen {
     data object Week : Screen
     data object MyRecipes : Screen
     data object Settings : Screen
+    data object Profile : Screen
+    data object Advice : Screen
 }
 
 enum class Tab(val label: String) { RECIPES("Recettes"), SCAN("Scanner"), JOURNAL("Journal"), SHOPPING("Courses"), MORE("Plus") }
@@ -71,6 +75,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch { recipes.load() }
         viewModelScope.launch(Dispatchers.Default) { runCatching { app.foods.all } } // préchargé pour la recherche
+        // Valeurs, allergènes et régime de chaque recette (calculés une fois, puis gardés)
+        viewModelScope.launch { runCatching { app.facts.ensure() } }
         if (app.prefs.getBoolean("autoUpdate", true)) viewModelScope.launch { updater.check() }
     }
 
@@ -121,8 +127,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveRecipe(r: Recipe) = viewModelScope.launch { saveRecipeNow(r) }
 
+    private fun refreshFacts() { app.facts.invalidate(); viewModelScope.launch { runCatching { app.facts.ensure() } } }
+
     /** Enregistre et attend que la recette soit dans la liste (pour l'ouvrir juste après). */
-    suspend fun saveRecipeNow(r: Recipe) { withContext(Dispatchers.IO) { recipes.saveOwn(listOf(r)) }; say("Recette enregistrée") }
+    suspend fun saveRecipeNow(r: Recipe) { withContext(Dispatchers.IO) { recipes.saveOwn(listOf(r)) }; say("Recette enregistrée"); refreshFacts() }
 
     fun deleteRecipe(id: String) = viewModelScope.launch(Dispatchers.IO) { recipes.deleteOwn(id) }
 
@@ -195,6 +203,43 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             n += db.addShopping(r.ingredients.map { Quantities.scale(it.text, f) }, r.title)
         }
         withContext(Dispatchers.Main) { changed(); say(if (n == 0) "Rien de nouveau à ajouter" else "$n ingrédients ajoutés aux courses") }
+    }
+
+    // ------------------------------------------------------------------ profil, objectifs, conseils
+
+    /** Enregistre le profil ; objectifs recalculés si le calcul automatique est actif. */
+    fun setProfile(p: Profile) {
+        app.profile.set(p)
+        if (p.autoGoals) Targets.compute(p)?.let { app.goals.set(it) }
+    }
+
+    val healthPermissions = setOf(
+        androidx.health.connect.client.permission.HealthPermission.getReadPermission(androidx.health.connect.client.records.WeightRecord::class),
+        androidx.health.connect.client.permission.HealthPermission.getReadPermission(androidx.health.connect.client.records.HeightRecord::class),
+    )
+
+    fun healthAvailable(): Boolean = androidx.health.connect.client.HealthConnectClient.getSdkStatus(app) == androidx.health.connect.client.HealthConnectClient.SDK_AVAILABLE
+
+    fun healthPermissionContract() = androidx.health.connect.client.PermissionController.createRequestPermissionResultContract()
+
+    /** Dernier poids et dernière taille enregistrés dans Santé Connect. */
+    suspend fun importFromHealth(granted: Set<String>) {
+        if (!granted.containsAll(healthPermissions)) { say("Autorisation refusée : rien n'a été importé."); return }
+        val result = runCatching {
+            val client = androidx.health.connect.client.HealthConnectClient.getOrCreate(app)
+            val range = androidx.health.connect.client.time.TimeRangeFilter.after(java.time.Instant.now().minus(java.time.Duration.ofDays(3650)))
+            val w = client.readRecords(androidx.health.connect.client.request.ReadRecordsRequest(androidx.health.connect.client.records.WeightRecord::class, range))
+                .records.maxByOrNull { it.time }?.weight?.inKilograms
+            val h = client.readRecords(androidx.health.connect.client.request.ReadRecordsRequest(androidx.health.connect.client.records.HeightRecord::class, range))
+                .records.maxByOrNull { it.time }?.height?.inMeters
+            w to h
+        }
+        result.onSuccess { (w, h) ->
+            if (w == null && h == null) { say("Aucun poids ni taille dans Santé Connect."); return }
+            val p = app.profile.profile.value
+            setProfile(p.copy(weightKg = w?.let { Math.round(it * 10) / 10.0 } ?: p.weightKg, heightCm = h?.let { Math.round(it * 100).toInt() } ?: p.heightCm))
+            say(listOfNotNull(w?.let { "poids ${Math.round(it * 10) / 10.0} kg" }, h?.let { "taille ${Math.round(it * 100)} cm" }).joinToString(" et ", "Importé : "))
+        }.onFailure { say("Lecture de Santé Connect impossible : ${it.message}") }
     }
 
     // ------------------------------------------------------------------ mises à jour

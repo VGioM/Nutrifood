@@ -32,6 +32,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Kitchen
+import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
@@ -137,10 +139,11 @@ fun MoreScreen(vm: AppViewModel) {
     val update by vm.updater.state.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Text("Plus", fontSize = 30.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 8.dp))
+        MoreRow(Icons.Rounded.Person, "Mon profil et objectifs", "Poids, objectif (perdre, garder, muscle), allergies, régime") { vm.push(Screen.Profile) }
+        MoreRow(Icons.Rounded.Lightbulb, "Conseils pour mon objectif", "Ce qui manque, idées de repas, aliments à privilégier") { vm.push(Screen.Advice) }
         MoreRow(Icons.Rounded.Kitchen, "Mon placard", "Ce que tu as chez toi : trouve quoi cuisiner avec") { vm.push(Screen.Pantry) }
         MoreRow(Icons.Rounded.CalendarMonth, "Ma semaine", "Repas prévus, et la liste de courses qui va avec") { vm.push(Screen.Week) }
         MoreRow(Icons.AutoMirrored.Rounded.MenuBook, "Mes recettes", "Écrire, importer depuis un lien ou un fichier, exporter") { vm.push(Screen.MyRecipes) }
-        MoreRow(Icons.Rounded.Flag, "Objectifs", "Calories et nutriments du jour") { vm.push(Screen.Settings) }
         MoreRow(Icons.Rounded.SystemUpdate, "Mises à jour", when (val u = update) {
             is Updater.State.Available -> "Version ${u.release.version} disponible"
             else -> "Version ${BuildConfig.VERSION_NAME}"
@@ -359,20 +362,14 @@ fun EditRecipeScreen(vm: AppViewModel, id: String?) {
 
 @Composable
 fun SettingsScreen(vm: AppViewModel) = Page(vm, "Réglages") {
-    val goals by vm.app.goals.values.collectAsStateWithLifecycle()
     val update by vm.updater.state.collectAsStateWithLifecycle()
     var auto by remember { mutableStateOf(vm.app.prefs.getBoolean("autoUpdate", true)) }
     val c = MaterialTheme.colorScheme
     val context = LocalContext.current
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
-        Section0("Objectifs du jour")
-        GoalField("Calories (kcal)", goals.kcal) { vm.app.goals.set(goals.copy(kcal = it)) }
-        GoalField("Protéines (g)", goals.proteins) { vm.app.goals.set(goals.copy(proteins = it)) }
-        GoalField("Glucides (g)", goals.carbs) { vm.app.goals.set(goals.copy(carbs = it)) }
-        GoalField("Lipides (g)", goals.fat) { vm.app.goals.set(goals.copy(fat = it)) }
-        Text("Repères pour un adulte : environ 2 000 kcal (femme) à 2 500 kcal (homme) par jour, selon l'activité. Pour un objectif précis, demande l'avis d'un professionnel de santé.",
-            fontSize = 13.sp, color = c.onSurfaceVariant)
-
+        Section0("Objectifs")
+        Text("Objectifs, profil, allergies et régime : Plus › Mon profil et objectifs.", fontSize = 14.sp,
+            color = c.primary, modifier = Modifier.clickable { vm.push(Screen.Profile) }.padding(vertical = 6.dp))
         Section0("Mises à jour de Nutrifood")
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {

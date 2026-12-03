@@ -139,6 +139,23 @@ fun JournalScreen(vm: AppViewModel, snack: androidx.compose.material3.SnackbarHo
                 }
             }
         }
+        item(key = "conseils") {
+            val totals = remember(day, vm.revision) { vm.db.totalsByDay(day.minusDays(7), day.minusDays(1)) }
+            val gap = app.nutrifood.data.Advice.week(totals.values, goals)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clip(RoundedCornerShape(16.dp)).background(c.secondaryContainer)
+                .clickable { vm.push(Screen.Advice) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Conseils pour mon objectif", fontWeight = FontWeight.SemiBold, color = c.onSecondaryContainer)
+                    val protLeft = goals.proteins - (total.proteins ?: 0.0)
+                    Text(when {
+                        gap != null && gap.days >= 3 && gap.proteins < -0.15 -> "Cette semaine : il te manque ${(-gap.proteins * 100).roundToInt()} % de protéines en moyenne"
+                        protLeft > 15 && day == LocalDate.now() -> "Encore ${protLeft.roundToInt()} g de protéines aujourd'hui : voir des idées de repas"
+                        else -> "Idées de repas, aliments à privilégier, bilan de la semaine"
+                    }, fontSize = 13.sp, color = c.onSecondaryContainer)
+                }
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = c.onSecondaryContainer)
+            }
+        }
         Meals.names.forEachIndexed { meal, name ->
             val list = entries.filter { it.meal == meal }
             item(key = "m$meal") {

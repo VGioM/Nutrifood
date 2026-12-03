@@ -38,6 +38,8 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.FlashlightOff
+import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -74,27 +76,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.core.content.ContextCompat
 import app.nutrifood.data.Levels
 import app.nutrifood.data.Meals
 import app.nutrifood.data.Product
 import coil3.compose.AsyncImage
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.BinaryBitmap
-import com.google.zxing.DecodeHintType
-import com.google.zxing.MultiFormatReader
-import com.google.zxing.PlanarYUVLuminanceSource
-import com.google.zxing.common.HybridBinarizer
 import java.time.LocalDate
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
-/** Lecture des codes-barres des produits alimentaires (EAN-13, EAN-8, UPC), sur le téléphone. */
+/** Analyse des images de la caméra : un code lu deux fois de suite à l'identique est validé. */
 private class BarcodeAnalyzer(private val onCode: (String) -> Unit) : ImageAnalysis.Analyzer {
-    private val reader = MultiFormatReader().apply {
-        setHints(mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.EAN_13, BarcodeFormat.EAN_8, BarcodeFormat.UPC_A, BarcodeFormat.UPC_E),
-            DecodeHintType.TRY_HARDER to true))
-    }
+    private val decoder = app.nutrifood.data.BarcodeDecoder()
     private var last: String? = null
     private var count = 0
 
@@ -103,16 +97,12 @@ private class BarcodeAnalyzer(private val onCode: (String) -> Unit) : ImageAnaly
             val plane = image.planes[0]
             val buf = plane.buffer
             val data = ByteArray(buf.remaining()).also { buf.get(it) }
-            val w = image.width; val h = image.height; val stride = plane.rowStride
-            val src = PlanarYUVLuminanceSource(data, stride, h, 0, 0, w, h, false)
-            val result = runCatching { reader.decodeWithState(BinaryBitmap(HybridBinarizer(src))) }.getOrNull()
-                ?: runCatching { reader.decodeWithState(BinaryBitmap(HybridBinarizer(src.rotateCounterClockwise()))) }.getOrNull()
-            reader.reset()
-            val text = result?.text
-            if (text != null && Levels.validBarcode(text)) {
-                // Deux lectures identiques de suite : évite les erreurs de lecture
+            val text = decoder.decode(data, image.width, image.height, plane.rowStride, image.imageInfo.rotationDegrees)
+            if (text != null) {
                 if (text == last) { if (++count == 2) onCode(text) } else { last = text; count = 1 }
             }
+        } catch (_: Exception) {
+            // image illisible : on passe à la suivante
         } finally {
             image.close()
         }
@@ -125,16 +115,26 @@ fun ScanScreen(vm: AppViewModel) {
     var allowed by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed = it }
     var manual by remember { mutableStateOf(false) }
+    var torch by remember { mutableStateOf(false) }
+    // Rien de lu après un moment : conseils
+    var slow by remember { mutableStateOf(false) }
+    LaunchedEffect(allowed, vm.current) { slow = false; if (allowed && vm.current == null) { kotlinx.coroutines.delay(10_000); slow = true } }
     val history = remember(vm.revision) { vm.db.products(favFirst = true) }
     val c = MaterialTheme.colorScheme
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, top = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Scanner", fontSize = 30.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            if (allowed) IconButton(onClick = { torch = !torch }) {
+                Icon(if (torch) Icons.Rounded.FlashlightOff else Icons.Rounded.FlashlightOn, if (torch) "Éteindre la lampe" else "Allumer la lampe")
+            }
             TextButton(onClick = { manual = true }) { Text("Taper le code") }
         }
         Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f).padding(16.dp).clip(RoundedCornerShape(20.dp)).background(Color.Black), contentAlignment = Alignment.Center) {
-            if (allowed && vm.current == null) CameraPreview { vm.onBarcode(it) }
+            if (allowed && vm.current == null) CameraPreview(torch) {
+                runCatching { context.getSystemService(android.os.Vibrator::class.java)?.vibrate(android.os.VibrationEffect.createOneShot(60, 120)) }
+                vm.onBarcode(it)
+            }
             else if (!allowed) Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
                 Text("Nutrifood a besoin de la caméra pour lire les codes-barres. Les images restent sur le téléphone.", color = Color.White)
                 Spacer(Modifier.height(12.dp))
@@ -143,7 +143,9 @@ fun ScanScreen(vm: AppViewModel) {
             // Cadre de visée
             Box(Modifier.fillMaxWidth(0.75f).height(110.dp).border(2.dp, Color.White.copy(alpha = 0.8f), RoundedCornerShape(12.dp)))
         }
-        Text("Vise le code-barres d'un produit : sa fiche s'ouvre toute seule.", fontSize = 13.sp, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp))
+        Text(if (slow) "Rien de lu pour l'instant : approche le code (10 à 20 cm), tiens-le bien droit dans le cadre, et allume la lampe s'il fait sombre. Tu peux aussi taper les chiffres."
+            else "Vise le code-barres d'un produit : sa fiche s'ouvre toute seule.", fontSize = 13.sp,
+            color = if (slow) c.primary else c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp))
         if (history.isNotEmpty()) {
             Section("Déjà scannés")
             LazyColumn {
@@ -168,22 +170,29 @@ fun ScanScreen(vm: AppViewModel) {
 }
 
 @Composable
-private fun CameraPreview(onCode: (String) -> Unit) {
+private fun CameraPreview(torch: Boolean, onCode: (String) -> Unit) {
+    var camera by remember { mutableStateOf<androidx.camera.core.Camera?>(null) }
+    LaunchedEffect(torch, camera) { camera?.cameraControl?.enableTorch(torch) }
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val executor = remember { Executors.newSingleThreadExecutor() }
-    val view = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
+    // Mode « compatible » (TextureView) : avec un SurfaceView, l'aperçu reste noir dans un cadre arrondi de Compose
+    val view = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER; implementationMode = PreviewView.ImplementationMode.COMPATIBLE } }
     DisposableEffect(owner) {
         val future = ProcessCameraProvider.getInstance(context)
         var provider: ProcessCameraProvider? = null
         future.addListener({
             provider = future.get()
             val preview = Preview.Builder().build().also { it.surfaceProvider = view.surfaceProvider }
-            val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
+            val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .setResolutionSelector(androidx.camera.core.resolutionselector.ResolutionSelector.Builder()
+                    .setResolutionStrategy(androidx.camera.core.resolutionselector.ResolutionStrategy(android.util.Size(1280, 720),
+                        androidx.camera.core.resolutionselector.ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)).build())
+                .build()
                 .also { it.setAnalyzer(executor, BarcodeAnalyzer { code -> view.post { onCode(code) } }) }
             runCatching {
                 provider?.unbindAll()
-                provider?.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                camera = provider?.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
             }
         }, ContextCompat.getMainExecutor(context))
         onDispose { runCatching { provider?.unbindAll() }; executor.shutdown() }
@@ -295,6 +304,20 @@ private fun ProductDetails(vm: AppViewModel, p: Product, onAdd: () -> Unit) {
         p.nova?.let { n ->
             Text("NOVA $n · " + when (n) { 1 -> "aliment brut ou peu transformé"; 2 -> "ingrédient culinaire"; 3 -> "aliment transformé"; else -> "ultra-transformé" },
                 fontSize = 14.sp, color = if (n == 4) c.error else c.onSurface, modifier = Modifier.padding(top = 8.dp))
+        }
+        // Autres indicateurs d'Open Food Facts
+        val extra = listOfNotNull(
+            p.ecoScore?.let { "Green-Score ${it.replace("-plus", "+").uppercase()} (impact environnemental)" },
+            p.palmOil?.let { if (it) "Contient de l'huile de palme" else "Sans huile de palme" },
+            when { p.vegan == true -> "Végétalien"; p.vegetarian == true -> "Végétarien"; p.vegetarian == false -> "Non végétarien"; else -> null },
+        )
+        if (extra.isNotEmpty()) Text(extra.joinToString(" · "), fontSize = 14.sp, color = c.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+        // Conseils selon mon profil (allergies, régime, objectif)
+        val profile by vm.app.profile.profile.collectAsStateWithLifecycle()
+        val tips = remember(p, profile) { app.nutrifood.data.Advice.product(p, profile) }
+        if (tips.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(12.dp)).background(c.surfaceContainerHigh).padding(12.dp)) {
+            Text("Pour toi (${profile.goal.label.lowercase()})", fontSize = 13.sp, color = c.onSurfaceVariant)
+            tips.forEach { TipRow(it) }
         }
         Button(onClick = onAdd, modifier = Modifier.fillMaxWidth().padding(top = 16.dp)) { Text("Ajouter au journal") }
 

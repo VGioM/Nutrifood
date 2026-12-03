@@ -26,6 +26,8 @@ data class Recipe(
     val source: String? = null,                 // page d'origine (Wikilivres, site, livre…)
     val own: Boolean = false,                   // recette ajoutée par l'utilisateur
     val minutes: Int? = null,
+    /** Traduction du nom (recettes d'autres langues : le nom d'origine reste le titre, plus fiable). */
+    val altTitle: String? = null,
 ) {
     val ingredients: List<IngLine> get() = lines.filter { !it.header }
 
@@ -72,6 +74,7 @@ object RecipeJson {
             image = o.optString("img").ifBlank { null }, tips = strings("tip"),
             source = o.optString("src").ifBlank { null } ?: if (o.optBoolean("own")) null else title,
             own = o.optBoolean("own"), minutes = o.optInt("min").takeIf { it > 0 },
+            altTitle = o.optString("at").ifBlank { null },
         )
     }
 
@@ -91,6 +94,7 @@ object RecipeJson {
         r.source?.let { put("src", it) }
         if (r.own) put("own", true)
         r.minutes?.let { put("min", it) }
+        r.altTitle?.let { put("at", it) }
     }
 
     fun encodeAll(list: List<Recipe>): String = JSONArray().apply { list.forEach { put(encode(it)) } }.toString()
@@ -179,9 +183,11 @@ object RecipeSearch {
 
     /** Mots de chaque ligne d'ingrédients d'une recette (calculés une fois). */
     class Indexed(val recipe: Recipe) {
-        val lineWords: List<List<String>> = recipe.ingredients.map { l -> Text.words(l.text + " " + l.keys.joinToString(" ")) }
-        val titleWords: List<String> = Text.words(recipe.title)
+        // Calculés seulement pour la recherche par ingrédients (pas pour afficher la liste)
+        val lineWords: List<List<String>> by lazy { recipe.ingredients.map { l -> Text.words(l.text + " " + l.keys.joinToString(" ")) } }
+        val titleWords: List<String> by lazy { Text.words(recipe.title) }
         val titleNorm: String = Text.norm(recipe.title)
+        val altNorm: String = recipe.altTitle?.let { Text.norm(it) }.orEmpty()
     }
 
     /**
@@ -203,10 +209,10 @@ object RecipeSearch {
         val q = Text.norm(query)
         if (q.isBlank()) return index.map { it.recipe }
         val parts = q.split(' ').filter { it.isNotBlank() }
-        return index.filter { ix ->
-            val ws = ix.titleNorm.split(' ')
-            parts.all { p -> ws.any { it.startsWith(p) } || ws.any { it.startsWith(Text.singular(p)) } }
-        }.sortedWith(compareBy({ !it.titleNorm.startsWith(q) }, { it.recipe.title.length })).map { it.recipe }
+        fun hit(norm: String): Boolean { val ws = norm.split(' '); return parts.all { p -> ws.any { it.startsWith(p) } || ws.any { it.startsWith(Text.singular(p)) } } }
+        // Nom d'origine ou sa traduction
+        return index.filter { ix -> hit(ix.titleNorm) || (ix.altNorm.isNotEmpty() && hit(ix.altNorm)) }
+            .sortedWith(compareBy({ !it.titleNorm.startsWith(q) && !it.altNorm.startsWith(q) }, { !hit(it.titleNorm) }, { it.recipe.title.length })).map { it.recipe }
     }
 
     /** Ingrédients connus (pour proposer pendant la saisie), du plus courant au plus rare. */

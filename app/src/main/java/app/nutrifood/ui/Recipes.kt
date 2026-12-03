@@ -95,6 +95,8 @@ fun RecipeThumb(r: Recipe, size: Int) {
 fun RecipesScreen(vm: AppViewModel) {
     val all by vm.recipes.all.collectAsStateWithLifecycle()
     val favorites by vm.recipes.favorites.collectAsStateWithLifecycle()
+    val profile by vm.app.profile.profile.collectAsStateWithLifecycle()
+    val facts by vm.app.facts.facts.collectAsStateWithLifecycle()
     var byIngredients by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var wanted by rememberSaveable { mutableStateOf(listOf<String>()) }
@@ -119,14 +121,20 @@ fun RecipesScreen(vm: AppViewModel) {
 
     // Résultats calculés hors de l'écran (1 000 recettes et plus)
     // Résultat avec la recherche qui l'a produit : pendant un nouveau calcul, pas d'ancien résultat affiché
-    val searchKey = listOf(all?.size, byIngredients, query, wanted, kind, veg, favOnly, favorites, cuisine)
+    val hiding = profile.hideAllergenRecipes && (profile.allergies.isNotEmpty() || profile.diet != app.nutrifood.data.Diet.ALL)
+    val searchKey = listOf(all?.size, byIngredients, query, wanted, kind, veg, favOnly, favorites, cuisine, if (hiding) profile else null, facts != null)
     val computed by produceState<Pair<Any, Pair<List<RecipeSearch.Hit>, List<Recipe>>>?>(null, all, searchKey) {
         val list = all ?: return@produceState
         val key = searchKey
         value = key to withContext(Dispatchers.Default) {
             val filtered = list.filter { r ->
                 (kind == null || kind in r.kinds) && (!veg || "Végétarien" in r.tags) && (!favOnly || r.id in favorites) &&
-                    (cuisine == null || r.origins.firstOrNull() == cuisine)
+                    (cuisine == null || r.origins.firstOrNull() == cuisine) &&
+                    (!hiding || facts?.get(r.id)?.let { f ->
+                        f.allergens.none { it in profile.allergies } && when (profile.diet) {
+                            app.nutrifood.data.Diet.ALL -> true; app.nutrifood.data.Diet.VEGETARIAN -> f.vegetarian; app.nutrifood.data.Diet.VEGAN -> f.vegan
+                        }
+                    } != false)
             }
             val ix = vm.recipes.index(list).let { all -> val keep = filtered.map { it.id }.toHashSet(); all.filter { it.recipe.id in keep } }
             if (byIngredients) RecipeSearch.byIngredients(ix, wanted) to emptyList()
@@ -262,6 +270,7 @@ private fun RecipeRow(vm: AppViewModel, r: Recipe, favorites: Set<String>, note:
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(r.title, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            r.altTitle?.let { Text("≈ $it", fontSize = 13.sp, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             Text(note ?: listOfNotNull(r.kinds.firstOrNull(), r.origins.firstOrNull()?.replaceFirstChar { it.uppercase() },
                 "${r.ingredients.size} ingrédients", if (r.own) "ma recette" else null).joinToString(" · "),
                 fontSize = 13.sp, color = if (note != null) c.primary else c.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
