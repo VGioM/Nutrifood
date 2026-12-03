@@ -149,6 +149,8 @@ class Backup(private val context: Context, private val db: Db, private val recip
                 existing[old]?.let { runCatching { DocumentsContract.deleteDocument(r, DocumentsContract.buildDocumentUriUsingTree(tree, it)) } }
             }
             settings.edit().putLong("derniere", System.currentTimeMillis()).remove("erreur").apply()
+            // Entrepôt (s'il est installé) envoie tout de suite la sauvegarde vers l'ordinateur
+            runCatching { context.sendBroadcast(android.content.Intent("app.entrepot.SAUVEGARDE_PRETE").setPackage("app.entrepot")) }
         } catch (e: Exception) {
             settings.edit().putString("erreur", e.message ?: e.javaClass.simpleName).apply()
             throw e
