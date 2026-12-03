@@ -33,6 +33,7 @@ class NutrifoodApp : Application(), coil3.SingletonImageLoader.Factory {
     val profile by lazy { app.nutrifood.data.ProfileStore(this) }
     val facts by lazy { app.nutrifood.data.RecipeFactsStore(this, recipes, foods) }
     val prefs by lazy { getSharedPreferences("reglages", MODE_PRIVATE) }
+    val backup by lazy { app.nutrifood.data.Backup(this, db, recipes, profile, goals) }
 
     override fun onCreate() {
         super.onCreate()

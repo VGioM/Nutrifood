@@ -32,6 +32,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Kitchen
+import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Share
@@ -141,6 +143,8 @@ fun MoreScreen(vm: AppViewModel) {
         Text("Plus", fontSize = 30.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 8.dp))
         MoreRow(Icons.Rounded.Person, "Mon profil et objectifs", "Poids, objectif (perdre, garder, muscle), allergies, régime") { vm.push(Screen.Profile) }
         MoreRow(Icons.Rounded.Lightbulb, "Conseils pour mon objectif", "Ce qui manque, idées de repas, aliments à privilégier") { vm.push(Screen.Advice) }
+        MoreRow(Icons.Rounded.BarChart, "Statistiques", "Jour, semaine, mois, année : récapitulatifs, évolution, comparatifs") { vm.push(Screen.Stats) }
+        MoreRow(Icons.Rounded.Backup, "Sauvegarde", "Journal, courses, recettes… dans un dossier, chaque jour ; restaurer") { vm.push(Screen.Backup) }
         MoreRow(Icons.Rounded.Kitchen, "Mon placard", "Ce que tu as chez toi : trouve quoi cuisiner avec") { vm.push(Screen.Pantry) }
         MoreRow(Icons.Rounded.CalendarMonth, "Ma semaine", "Repas prévus, et la liste de courses qui va avec") { vm.push(Screen.Week) }
         MoreRow(Icons.AutoMirrored.Rounded.MenuBook, "Mes recettes", "Écrire, importer depuis un lien ou un fichier, exporter") { vm.push(Screen.MyRecipes) }
@@ -411,7 +415,7 @@ fun SettingsScreen(vm: AppViewModel) = Page(vm, "Réglages") {
             "Internet sert seulement à lire les fiches produits (Open Food Facts), afficher les photos des recettes, importer une recette depuis un lien et vérifier les mises à jour.",
             fontSize = 14.sp)
         val sources = listOf(
-            "Recettes : Wikilivres, « Livre de cuisine » et « Cookbook » (traduites de l'anglais automatiquement), licence CC BY-SA 4.0" to "https://fr.wikibooks.org/wiki/Livre_de_cuisine",
+            "Recettes : Wikilivres « Livre de cuisine » et les livres de cuisine Wikibooks anglais, espagnol, italien et allemand (traduits automatiquement), licence CC BY-SA 4.0" to "https://fr.wikibooks.org/wiki/Livre_de_cuisine",
             "Valeurs nutritionnelles : table Ciqual 2020 de l'ANSES (licence ouverte Etalab)" to "https://ciqual.anses.fr",
             "Produits : Open Food Facts (licence ODbL)" to "https://world.openfoodfacts.org",
             "Reconnaissance des plats : MobileCLIP d'Apple (licence Apple, voir le dépôt)" to "https://github.com/apple/ml-mobileclip",

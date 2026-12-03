@@ -10,7 +10,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.nutrifood.NutrifoodApp
 import app.nutrifood.ai.MealVision
+import app.nutrifood.data.BackupFormat
+import app.nutrifood.data.BackupWorker
 import app.nutrifood.data.Ciqual
+import app.nutrifood.data.EntryInfo
+import app.nutrifood.data.Stats
 import app.nutrifood.data.CiqualFood
 import app.nutrifood.data.JournalEntry
 import app.nutrifood.data.Levels
@@ -46,6 +50,8 @@ sealed interface Screen {
     data object Settings : Screen
     data object Profile : Screen
     data object Advice : Screen
+    data object Stats : Screen
+    data object Backup : Screen
 }
 
 enum class Tab(val label: String) { RECIPES("Recettes"), SCAN("Scanner"), JOURNAL("Journal"), SHOPPING("Courses"), MORE("Plus") }
@@ -211,7 +217,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Enregistre le profil ; objectifs recalculés si le calcul automatique est actif. */
     fun setProfile(p: Profile) {
+        val before = app.profile.profile.value.weightKg
         app.profile.set(p)
+        // Historique du poids (pour suivre son évolution dans les statistiques)
+        p.weightKg?.let { w -> if (w != before || db.weights().isEmpty()) viewModelScope.launch(Dispatchers.IO) { db.setWeight(LocalDate.now(), w) } }
         if (p.autoGoals) Targets.compute(p)?.let { app.goals.set(it) }
     }
 
@@ -242,6 +251,64 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             setProfile(p.copy(weightKg = w?.let { Math.round(it * 10) / 10.0 } ?: p.weightKg, heightCm = h?.let { Math.round(it * 100).toInt() } ?: p.heightCm))
             say(listOfNotNull(w?.let { "poids ${Math.round(it * 10) / 10.0} kg" }, h?.let { "taille ${Math.round(it * 100)} cm" }).joinToString(" et ", "Importé : "))
         }.onFailure { say("Lecture de Santé Connect impossible : ${it.message}") }
+    }
+
+    // ------------------------------------------------------------------ sauvegarde
+
+    /** Écrit une sauvegarde complète dans le fichier choisi. */
+    fun exportBackup(uri: android.net.Uri) = viewModelScope.launch(Dispatchers.IO) {
+        val r = runCatching { app.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(app.backup.export().toByteArray()) } }
+        withContext(Dispatchers.Main) { say(if (r.isSuccess) "Sauvegarde enregistrée" else "Sauvegarde impossible : ${r.exceptionOrNull()?.message?.take(120)}") }
+    }
+
+    /** Lit une sauvegarde (sans rien changer) : son contenu, à confirmer. */
+    suspend fun readBackup(uri: android.net.Uri): Result<BackupFormat.Content> = withContext(Dispatchers.IO) {
+        runCatching { BackupFormat.decode(app.contentResolver.openInputStream(uri)!!.use { it.bufferedReader().readText() }) }
+    }
+
+    fun restoreBackup(c: BackupFormat.Content) = viewModelScope.launch(Dispatchers.IO) {
+        val r = runCatching { app.backup.restore(c) }
+        if (r.isSuccess) { app.facts.invalidate(); runCatching { app.facts.ensure() } }
+        withContext(Dispatchers.Main) { changed(); say(if (r.isSuccess) "Sauvegarde restaurée" else "Restauration impossible : ${r.exceptionOrNull()?.message?.take(120)}") }
+    }
+
+    /** Dossier des sauvegardes automatiques (null pour les arrêter). */
+    fun setBackupFolder(uri: android.net.Uri?) {
+        val old = app.backup.folder
+        if (old != null && old != uri) runCatching {
+            app.contentResolver.releasePersistableUriPermission(old, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
+        if (uri != null) app.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        app.backup.folder = uri
+        BackupWorker.schedule(app, uri != null)
+        if (uri != null) backupNow() else changed()
+    }
+
+    fun backupNow() = viewModelScope.launch(Dispatchers.IO) {
+        val r = runCatching { app.backup.saveToFolder() }
+        withContext(Dispatchers.Main) { changed(); say(if (r.isSuccess) "Sauvegardé dans le dossier" else "Sauvegarde impossible : ${r.exceptionOrNull()?.message?.take(120)}") }
+    }
+
+    // ------------------------------------------------------------------ statistiques
+
+    /** Infos utiles aux statistiques sur chaque ligne du journal (aliment Ciqual, recette, produit). */
+    fun entryInfo(): (JournalEntry) -> EntryInfo {
+        val foods = app.foods.all
+        val byCode = foods.associateBy { it.code }
+        val byName = foods.associateBy { it.name.lowercase() }
+        val products = HashMap<String, Product?>()
+        return { e ->
+            val src = e.source.orEmpty()
+            when {
+                src.startsWith("recette:") -> EntryInfo(recipe = true, cuisine = recipes.get(src.removePrefix("recette:"))?.origins?.firstOrNull())
+                src.startsWith("produit:") -> products.getOrPut(src) { db.product(src.removePrefix("produit:")) }.let { p ->
+                    EntryInfo(nutriScore = p?.nutriScore, nova = p?.nova)
+                }
+                else -> (byCode[src.removePrefix("ciqual:")] ?: byName[e.name.lowercase()])?.let { f ->
+                    EntryInfo(group = f.group, fruitVeg = Stats.isFruitVeg(f))
+                } ?: EntryInfo()
+            }
+        }
     }
 
     // ------------------------------------------------------------------ mises à jour

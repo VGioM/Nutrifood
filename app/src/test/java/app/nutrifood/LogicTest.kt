@@ -252,4 +252,82 @@ class LogicTest {
         assertEquals("Tajine (×2)", d2.name); assertEquals(1200.0, d2.values.kcal!!, 1e-9)
         assertEquals("Soupe (pois)" to 1.0, app.nutrifood.data.EntryEdit.portions("Soupe (pois)"))
     }
+
+    @Test fun periodsAndStats() {
+        val d = java.time.LocalDate.of(2026, 12, 3) // jeudi
+        assertEquals(java.time.LocalDate.of(2026, 11, 30) to java.time.LocalDate.of(2026, 12, 6), app.nutrifood.data.Period.WEEK.range(d))
+        assertEquals(java.time.LocalDate.of(2026, 12, 1) to java.time.LocalDate.of(2026, 12, 31), app.nutrifood.data.Period.MONTH.range(d))
+        assertEquals(java.time.LocalDate.of(2026, 1, 1) to java.time.LocalDate.of(2026, 12, 31), app.nutrifood.data.Period.YEAR.range(d))
+        assertEquals(java.time.LocalDate.of(2026, 11, 3), app.nutrifood.data.Period.MONTH.shift(d, -1))
+
+        fun e(id: Long, day: Int, meal: Int, name: String, kcal: Double, prot: Double, grams: Double = 100.0, src: String? = null) =
+            app.nutrifood.data.JournalEntry(id, java.time.LocalDate.of(2026, 12, day), meal, name, grams, app.nutrifood.data.Nutrients(kcal = kcal, proteins = prot, fiber = 5.0), src)
+        val all = listOf(
+            e(1, 1, 0, "Pomme", 50.0, 0.0, 150.0), e(2, 1, 1, "Tajine (×2)", 1800.0, 100.0, 0.0, "recette:t"),
+            e(3, 2, 0, "Pomme", 50.0, 0.0, 250.0), e(4, 2, 2, "Riz", 1950.0, 40.0),
+            e(5, 3, 3, "Nutella", 540.0, 6.0, 100.0, "produit:301"),
+        )
+        val goals = app.nutrifood.data.Goals.Values(2000, 100, 250, 70)
+        val info = { x: app.nutrifood.data.JournalEntry -> when {
+            x.name == "Pomme" -> app.nutrifood.data.EntryInfo(group = "fruits, légumes, légumineuses et oléagineux", fruitVeg = true)
+            x.source == "recette:t" -> app.nutrifood.data.EntryInfo(recipe = true, cuisine = "marocaine")
+            x.source == "produit:301" -> app.nutrifood.data.EntryInfo(nutriScore = "e", nova = 4)
+            else -> app.nutrifood.data.EntryInfo()
+        } }
+        val (f, t) = app.nutrifood.data.Period.WEEK.range(d)
+        val s = app.nutrifood.data.Stats.compute(all, f, t, app.nutrifood.data.Period.WEEK, goals, d, info)
+        assertEquals(4, s.days) // du lundi 30 au jeudi 3
+        assertEquals(3, s.loggedDays)
+        assertEquals((1850.0 + 2000.0 + 540.0) / 3, s.avg.kcal!!, 1e-9)
+        assertEquals(2, s.daysOnTarget) // 1 850 et 2 000
+        assertEquals(1, s.proteinDays)
+        assertEquals(400.0 / 3, s.fruitVegPerDay, 1e-9)
+        assertEquals(4, s.distinctFoods)
+        assertEquals("Pomme" to 2, s.topByCount.first())
+        assertEquals(listOf("marocaine" to 1), s.cuisines)
+        assertEquals(mapOf("e" to 1), s.nutriScores); assertEquals(1, s.ultraProcessed)
+        assertEquals(7, s.bars.size); assertFalse(s.bars[0].logged); assertTrue(s.bars[2].logged)
+        // Nouveaux aliments : rien d'avant la semaine → tous nouveaux ; mais pas pour le jour 3 vu depuis le jour 3
+        assertEquals(4, s.newFoods.size)
+        val day3 = app.nutrifood.data.Stats.compute(all, java.time.LocalDate.of(2026, 12, 2), java.time.LocalDate.of(2026, 12, 2), app.nutrifood.data.Period.DAY, goals, d, info)
+        assertEquals(listOf("Riz"), day3.newFoods)
+        assertEquals(4, day3.bars.size)
+        // Année : moyennes par mois
+        val y = app.nutrifood.data.Stats.compute(all, java.time.LocalDate.of(2026, 1, 1), java.time.LocalDate.of(2026, 12, 31), app.nutrifood.data.Period.YEAR, goals, d, info)
+        assertEquals(12, y.bars.size); assertEquals(s.avg.kcal!!, y.bars[11].value, 1e-9); assertFalse(y.bars[0].logged)
+
+        assertEquals(3, app.nutrifood.data.Stats.streak(setOf(d, d.minusDays(1), d.minusDays(2), d.minusDays(4)), d))
+        assertEquals(2, app.nutrifood.data.Stats.streak(setOf(d.minusDays(1), d.minusDays(2)), d))
+        assertEquals(-0.5, app.nutrifood.data.Stats.change(50.0, 100.0)!!, 1e-9)
+
+        val weights = listOf(java.time.LocalDate.of(2026, 11, 20) to 80.0, java.time.LocalDate.of(2026, 12, 2) to 79.2)
+        val recap = app.nutrifood.data.Stats.recap(s, null, app.nutrifood.data.Period.WEEK, goals, weights)
+        assertTrue(recap.any { it.startsWith("Noté 3 jours sur 4") })
+        assertTrue(recap.any { it.contains("marocaine") })
+        assertTrue(recap.any { it == "Poids : 80,0 → 79,2 kg (−0,8 kg)." })
+        assertTrue(recap.any { it.startsWith("Le plus souvent : Pomme (2 fois)") })
+        assertEquals(listOf("Rien de noté sur cette période."),
+            app.nutrifood.data.Stats.recap(app.nutrifood.data.Stats.compute(emptyList(), f, t, app.nutrifood.data.Period.WEEK, goals, d, info), null, app.nutrifood.data.Period.WEEK, goals, weights))
+    }
+
+    @Test fun backupFormat() {
+        val journal = org.json.JSONArray().put(JSONObject().put("id", 1).put("day", "2026-12-01").put("name", "Pomme"))
+            .put(JSONObject().put("id", 2).put("day", "2026-12-02").put("name", "Riz"))
+        val prefs = app.nutrifood.data.BackupFormat.prefsToJson(mapOf("fav" to setOf("a", "b"), "kcal" to 2100, "auto" to true, "p" to "{}"))
+        val c = app.nutrifood.data.BackupFormat.Content("2026-12-03T20:00", mapOf("journal" to journal, "pantry" to org.json.JSONArray()), mapOf("recettes" to prefs),
+            "[{\"t\":\"Quiche\"}]")
+        val back = app.nutrifood.data.BackupFormat.decode(app.nutrifood.data.BackupFormat.encode(c))
+        assertEquals(2, back.tables.getValue("journal").length())
+        assertEquals("set", back.prefs.getValue("recettes").getJSONObject("fav").getString("t"))
+        assertEquals(2100, back.prefs.getValue("recettes").getJSONObject("kcal").getInt("v"))
+        assertEquals("2 aliments notés sur 2 jours · 1 recette à moi", app.nutrifood.data.BackupFormat.summary(back))
+        assertEquals("[{\"t\":\"Quiche\"}]", back.ownRecipes)
+        assertTrue(runCatching { app.nutrifood.data.BackupFormat.decode("{\"type\":\"autre\"}") }.exceptionOrNull()?.message!!.contains("pas une sauvegarde"))
+        assertTrue(runCatching { app.nutrifood.data.BackupFormat.decode("pas du json") }.isFailure)
+        val names = (1..20).map { "Nutrifood-2026-11-%02d.json".format(it) } + "autre.json"
+        val prune = app.nutrifood.data.BackupFormat.toPrune(names, 14)
+        assertEquals(6, prune.size); assertTrue("Nutrifood-2026-11-01.json" in prune); assertFalse("Nutrifood-2026-11-20.json" in prune); assertFalse("autre.json" in prune)
+        assertTrue(app.nutrifood.data.Stats.isFruitVeg(app.nutrifood.data.CiqualFood("1", "Carotte, cuite", "", "fruits, légumes, légumineuses et oléagineux", app.nutrifood.data.Nutrients())))
+        assertFalse(app.nutrifood.data.Stats.isFruitVeg(app.nutrifood.data.CiqualFood("2", "Noix de cajou, grillée", "", "fruits, légumes, légumineuses et oléagineux", app.nutrifood.data.Nutrients())))
+    }
 }

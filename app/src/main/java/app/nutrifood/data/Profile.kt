@@ -154,4 +154,6 @@ class ProfileStore(context: Context) {
     private val _profile = MutableStateFlow(runCatching { Profile.fromJson(JSONObject(sp.getString("p", "{}")!!)) }.getOrDefault(Profile()))
     val profile: StateFlow<Profile> = _profile.asStateFlow()
     fun set(p: Profile) { sp.edit().putString("p", p.toJson().toString()).apply(); _profile.value = p }
+    /** Relit le profil enregistré (après une restauration). */
+    fun reload() { _profile.value = runCatching { Profile.fromJson(JSONObject(sp.getString("p", "{}")!!)) }.getOrDefault(Profile()) }
 }

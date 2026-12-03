@@ -48,6 +48,17 @@ class RecipeStore(private val context: Context) {
 
     suspend fun load() = withContext(Dispatchers.IO) { loading.withLock { loadOnce() } }
 
+    /** Relit mes recettes et mes favoris (après une restauration). */
+    @Synchronized
+    fun reload() {
+        _favorites.value = prefs.getStringSet("fav", emptySet()).orEmpty()
+        _own.value = runCatching { RecipeJson.decodeAll(ownFile.readText()) }.getOrDefault(emptyList())
+        if (_all.value != null) publish()
+    }
+
+    /** Fichier de mes recettes (sauvegarde). */
+    val ownRecipesFile: File get() = ownFile
+
     private fun loadOnce() {
         if (_all.value != null) return
         _own.value = runCatching { RecipeJson.decodeAll(ownFile.readText()) }.getOrDefault(emptyList())
@@ -214,7 +225,7 @@ object EntryEdit {
 }
 
 /** Base locale : produits scannés, journal, courses, placard, semaine. */
-class Db(context: Context) : SQLiteOpenHelper(context, "nutrifood.db", null, 1) {
+class Db(context: Context) : SQLiteOpenHelper(context, "nutrifood.db", null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE product (barcode TEXT PRIMARY KEY, json TEXT NOT NULL, seen INTEGER NOT NULL, fav INTEGER DEFAULT 0)")
         db.execSQL("CREATE TABLE journal (id INTEGER PRIMARY KEY AUTOINCREMENT, day TEXT NOT NULL, meal INTEGER NOT NULL, name TEXT NOT NULL, grams REAL NOT NULL, json TEXT NOT NULL, source TEXT, added INTEGER NOT NULL)")
@@ -222,9 +233,76 @@ class Db(context: Context) : SQLiteOpenHelper(context, "nutrifood.db", null, 1) 
         db.execSQL("CREATE TABLE shopping (id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL, checked INTEGER DEFAULT 0, recipe TEXT, added INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE pantry (name TEXT PRIMARY KEY, added INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE plan (id INTEGER PRIMARY KEY AUTOINCREMENT, day TEXT NOT NULL, meal INTEGER NOT NULL, recipe TEXT NOT NULL, servings INTEGER NOT NULL)")
+        createWeight(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    private fun createWeight(db: SQLiteDatabase) = db.execSQL("CREATE TABLE IF NOT EXISTS weight (day TEXT PRIMARY KEY, kg REAL NOT NULL)")
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) createWeight(db)
+    }
+
+    // ------------------------------------------------------------------ sauvegarde
+
+    /** Toutes les lignes d'une table, colonne par colonne (pour la sauvegarde). */
+    fun dump(table: String): JSONArray = JSONArray().also { out ->
+        readableDatabase.rawQuery("SELECT * FROM $table", null).use { c ->
+            while (c.moveToNext()) out.put(JSONObject().apply {
+                for (i in 0 until c.columnCount) when (c.getType(i)) {
+                    android.database.Cursor.FIELD_TYPE_INTEGER -> put(c.getColumnName(i), c.getLong(i))
+                    android.database.Cursor.FIELD_TYPE_FLOAT -> put(c.getColumnName(i), c.getDouble(i))
+                    android.database.Cursor.FIELD_TYPE_STRING -> put(c.getColumnName(i), c.getString(i))
+                    else -> {}
+                }
+            })
+        }
+    }
+
+    /** Remplace le contenu des tables par celui d'une sauvegarde, tout ou rien. */
+    fun replaceAll(tables: Map<String, JSONArray>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            for (t in BackupFormat.TABLES) {
+                val rows = tables[t] ?: continue
+                val columns = db.rawQuery("SELECT * FROM $t LIMIT 0", null).use { it.columnNames.toSet() }
+                db.delete(t, null, null)
+                for (i in 0 until rows.length()) {
+                    val o = rows.getJSONObject(i)
+                    db.insertOrThrow(t, null, ContentValues().apply {
+                        o.keys().forEach { k ->
+                            if (k !in columns) return@forEach
+                            when (val v = o.get(k)) {
+                                is Int -> put(k, v.toLong()); is Long -> put(k, v); is Double -> put(k, v); is Number -> put(k, v.toDouble())
+                                is Boolean -> put(k, if (v) 1 else 0); JSONObject.NULL -> putNull(k); else -> put(k, v.toString())
+                            }
+                        }
+                    })
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    // ------------------------------------------------------------------ poids
+
+    fun setWeight(day: LocalDate, kg: Double) {
+        writableDatabase.insertWithOnConflict("weight", null, ContentValues().apply { put("day", day.toString()); put("kg", kg) }, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun weights(): List<Pair<LocalDate, Double>> = readableDatabase.rawQuery("SELECT day, kg FROM weight ORDER BY day", null).use { c ->
+        val out = ArrayList<Pair<LocalDate, Double>>(); while (c.moveToNext()) out += LocalDate.parse(c.getString(0)) to c.getDouble(1); out
+    }
+
+    /** Tout le journal (pour les statistiques). */
+    fun allEntries(): List<JournalEntry> {
+        val out = ArrayList<JournalEntry>()
+        readableDatabase.rawQuery("SELECT id, day, meal, name, grams, json, source FROM journal ORDER BY day, meal, added", null).use { c ->
+            while (c.moveToNext()) out += JournalEntry(c.getLong(0), LocalDate.parse(c.getString(1)), c.getInt(2), c.getString(3), c.getDouble(4),
+                Nutrients.fromJson(runCatching { JSONObject(c.getString(5)) }.getOrNull()), c.getString(6))
+        }
+        return out
+    }
 
     // ------------------------------------------------------------------ produits
 
@@ -386,6 +464,9 @@ class Goals(context: Context) {
         sp.edit().putInt("kcal", v.kcal).putInt("p", v.proteins).putInt("g", v.carbs).putInt("l", v.fat).apply()
         _values.value = v
     }
+
+    /** Relit les objectifs enregistrés (après une restauration). */
+    fun reload() { _values.value = Values(sp.getInt("kcal", 2000), sp.getInt("p", 75), sp.getInt("g", 250), sp.getInt("l", 70)) }
 }
 
 /** Open Food Facts : fiche d'un produit, et produits mieux notés de la même catégorie. */

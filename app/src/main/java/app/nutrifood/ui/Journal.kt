@@ -29,6 +29,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
@@ -107,6 +109,8 @@ fun JournalScreen(vm: AppViewModel, snack: androidx.compose.material3.SnackbarHo
     val scope = rememberCoroutineScope()
     val c = MaterialTheme.colorScheme
     var editing by remember { mutableStateOf<JournalEntry?>(null) }
+    var pickDate by remember { mutableStateOf(false) }
+    if (pickDate) DayPickerDialog(day, onDismiss = { pickDate = false }) { vm.day = it; pickDate = false }
     editing?.let { e ->
         EditEntryDialog(e, onDismiss = { editing = null }, onSave = { vm.updateEntry(it); editing = null }, onDelete = {
             editing = null
@@ -119,11 +123,18 @@ fun JournalScreen(vm: AppViewModel, snack: androidx.compose.material3.SnackbarHo
 
     LazyColumn(Modifier.fillMaxSize()) {
         item {
-            Text("Journal", fontSize = 30.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, top = 16.dp))
+            Row(Modifier.fillMaxWidth().padding(start = 20.dp, top = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Journal", fontSize = 30.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                IconButton(onClick = { vm.push(Screen.Stats) }) { Icon(Icons.Rounded.BarChart, "Statistiques") }
+            }
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { vm.day = day.minusDays(1) }) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Jour précédent") }
-                Text(dayLabel(day), fontSize = 17.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f).clickable { vm.day = LocalDate.now() },
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                Row(Modifier.weight(1f).clip(RoundedCornerShape(20.dp)).clickable(onClickLabel = "Choisir une date") { pickDate = true }.padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.CalendarMonth, null, Modifier.size(18.dp), tint = c.primary)
+                    Spacer(Modifier.width(6.dp))
+                    Text(dayLabel(day), fontSize = 17.sp, fontWeight = FontWeight.Medium)
+                }
                 IconButton(onClick = { vm.day = day.plusDays(1) }, enabled = day < LocalDate.now()) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Jour suivant") }
             }
             // Calories du jour par rapport à l'objectif
@@ -216,6 +227,7 @@ private fun androidx.compose.foundation.layout.RowScope.Macro(label: String, v: 
 fun AddFoodScreen(vm: AppViewModel, day: LocalDate, meal: Int) {
     var tab by remember { mutableIntStateOf(0) }
     var picked by remember { mutableStateOf<Triple<String, Nutrients, Double?>?>(null) } // nom, valeurs pour 100 g, quantité proposée
+    var source by remember { mutableStateOf<String?>(null) } // « ciqual:code » ou « produit:code » (pour les statistiques)
     Column(Modifier.fillMaxSize()) {
         TopAppBar(title = { Text("${Meals.names[meal]} · ${dayLabel(day)}") },
             navigationIcon = { IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Retour") } })
@@ -223,7 +235,7 @@ fun AddFoodScreen(vm: AppViewModel, day: LocalDate, meal: Int) {
             listOf("Aliments", "Récents", "Produits", "Photo").forEachIndexed { i, l -> Tab(tab == i, { tab = i }, text = { Text(l) }) }
         }
         when (tab) {
-            0 -> FoodSearch(vm) { f -> picked = Triple(f.name, f.per100, null) }
+            0 -> FoodSearch(vm) { f -> source = "ciqual:${f.code}"; picked = Triple(f.name, f.per100, null) }
             1 -> {
                 val recent = remember(vm.revision) { vm.db.recentFoods() }
                 if (recent.isEmpty()) Hint("Ce que tu ajoutes au journal apparaîtra ici pour le rajouter en un geste.")
@@ -234,7 +246,7 @@ fun AddFoodScreen(vm: AppViewModel, day: LocalDate, meal: Int) {
                 if (products.isEmpty()) Hint("Les produits que tu scannes apparaîtront ici.")
                 LazyColumn {
                     items(products, key = { it.first.barcode }) { (p, _) ->
-                        Row(Modifier.fillMaxWidth().clickable { picked = Triple(p.name, p.per100, p.servingGrams) }.padding(horizontal = 20.dp, vertical = 10.dp),
+                        Row(Modifier.fillMaxWidth().clickable { source = "produit:${p.barcode}"; picked = Triple(p.name, p.per100, p.servingGrams) }.padding(horizontal = 20.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -246,11 +258,11 @@ fun AddFoodScreen(vm: AppViewModel, day: LocalDate, meal: Int) {
                     }
                 }
             }
-            else -> PhotoGuess(vm) { food, grams -> picked = Triple(food.name, food.per100, grams) }
+            else -> PhotoGuess(vm) { food, grams -> source = "ciqual:${food.code}"; picked = Triple(food.name, food.per100, grams) }
         }
     }
     picked?.let { (name, per100, grams) ->
-        QuantityDialog(name, per100, grams, onDismiss = { picked = null }) { g -> vm.addFood(day, meal, name, g, per100, null); picked = null; vm.back() }
+        QuantityDialog(name, per100, grams, onDismiss = { picked = null }) { g -> vm.addFood(day, meal, name, g, per100, source); picked = null; vm.back() }
     }
 }
 
@@ -422,4 +434,28 @@ private fun EditEntryDialog(e: JournalEntry, onDismiss: () -> Unit, onSave: (Jou
         },
         confirmButton = { TextButton(enabled = a != null, onClick = { onSave(EntryEdit.apply(e, name, meal, a!!)) }) { Text("Enregistrer") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } })
+}
+
+/** Aller à une date (jamais dans le futur). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DayPickerDialog(initial: LocalDate, onDismiss: () -> Unit, onPick: (LocalDate) -> Unit) {
+    val utc = java.time.ZoneOffset.UTC
+    val todayMs = LocalDate.now().atStartOfDay(utc).toInstant().toEpochMilli()
+    val state = androidx.compose.material3.rememberDatePickerState(
+        initialSelectedDateMillis = initial.atStartOfDay(utc).toInstant().toEpochMilli(),
+        yearRange = 2000..LocalDate.now().year,
+        selectableDates = object : androidx.compose.material3.SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis <= todayMs
+        })
+    androidx.compose.material3.DatePickerDialog(onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(onClick = { state.selectedDateMillis?.let { onPick(java.time.Instant.ofEpochMilli(it).atZone(utc).toLocalDate()) } ?: onDismiss() }) { Text("Aller à cette date") }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { onPick(LocalDate.now()) }) { Text("Aujourd'hui") }
+                TextButton(onClick = onDismiss) { Text("Annuler") }
+            }
+        }) { androidx.compose.material3.DatePicker(state, showModeToggle = true) }
 }
