@@ -7,6 +7,8 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +31,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
@@ -43,6 +46,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Tab
@@ -72,6 +76,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nutrifood.ai.MealVision
 import app.nutrifood.data.CiqualFood
+import app.nutrifood.data.EntryEdit
 import app.nutrifood.data.JournalEntry
 import app.nutrifood.data.Meals
 import app.nutrifood.data.Nutrients
@@ -101,6 +106,16 @@ fun JournalScreen(vm: AppViewModel, snack: androidx.compose.material3.SnackbarHo
     val week = remember(day, vm.revision) { vm.db.kcalByDay(day.minusDays(6), day) }
     val scope = rememberCoroutineScope()
     val c = MaterialTheme.colorScheme
+    var editing by remember { mutableStateOf<JournalEntry?>(null) }
+    editing?.let { e ->
+        EditEntryDialog(e, onDismiss = { editing = null }, onSave = { vm.updateEntry(it); editing = null }, onDelete = {
+            editing = null
+            vm.deleteEntry(e)
+            scope.launch {
+                if (snack.showSnackbar("« ${e.name} » retiré", "Annuler", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) vm.restoreEntry(e)
+            }
+        })
+    }
 
     LazyColumn(Modifier.fillMaxSize()) {
         item {
@@ -166,7 +181,8 @@ fun JournalScreen(vm: AppViewModel, snack: androidx.compose.material3.SnackbarHo
                 }
             }
             items(list, key = { "e${it.id}" }) { e ->
-                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Modifier") { editing = e }.padding(start = 20.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
                         Text(e.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(listOfNotNull(if (e.grams > 0) "${e.grams.roundToInt()} g" else null, e.values.kcal?.let { "${it.roundToInt()} kcal" }).joinToString(" · "),
@@ -362,5 +378,48 @@ fun QuantityDialog(name: String, per100: Nutrients, proposed: Double?, onDismiss
             }
         },
         confirmButton = { TextButton(enabled = g != null && g > 0, onClick = { onDone(g!!) }) { Text("Ajouter") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } })
+}
+
+/** Modifier une ligne du journal : nom, repas, quantité (grammes, ou portions pour une recette). */
+@Composable
+private fun EditEntryDialog(e: JournalEntry, onDismiss: () -> Unit, onSave: (JournalEntry) -> Unit, onDelete: () -> Unit) {
+    val inGrams = e.grams > 0
+    var name by remember(e.id) { mutableStateOf(EntryEdit.baseName(e)) }
+    var meal by remember(e.id) { mutableIntStateOf(e.meal) }
+    var amount by remember(e.id) { mutableStateOf(EntryEdit.amount(e).let { if (inGrams) it.roundToInt().toString() else app.nutrifood.data.Quantities.format(it) }) }
+    val a = amount.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Modifier") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(name, { name = it.take(120) }, label = { Text("Nom") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(amount, { amount = it.filter { ch -> ch.isDigit() || ch == ',' || ch == '.' }.take(6) },
+                    label = { Text(if (inGrams) "Quantité (g)" else "Portions") }, singleLine = true, isError = a == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                if (!inGrams) Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(0.5, 1.0, 1.5, 2.0).forEach { p ->
+                        val t = app.nutrifood.data.Quantities.format(p)
+                        FilterChip(a == p, { amount = t }, label = { Text("×$t") })
+                    }
+                }
+                if (a != null) {
+                    val v = EntryEdit.apply(e, name, meal, a).values
+                    Text(listOfNotNull(v.kcal?.let { "${it.roundToInt()} kcal" }, v.proteins?.let { "protéines ${it.roundToInt()} g" },
+                        v.carbs?.let { "glucides ${it.roundToInt()} g" }, v.fat?.let { "lipides ${it.roundToInt()} g" }).joinToString(" · "),
+                        fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+                }
+                Text("Repas", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+                Meals.names.forEachIndexed { i, n ->
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { meal = i }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(meal == i, { meal = i }); Text(n)
+                    }
+                }
+                TextButton(onClick = onDelete, modifier = Modifier.padding(top = 4.dp)) {
+                    Icon(Icons.Rounded.Delete, null, tint = MaterialTheme.colorScheme.error); Spacer(Modifier.width(6.dp))
+                    Text("Retirer du journal", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = { TextButton(enabled = a != null, onClick = { onSave(EntryEdit.apply(e, name, meal, a!!)) }) { Text("Enregistrer") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } })
 }

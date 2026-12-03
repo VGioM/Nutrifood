@@ -188,6 +188,31 @@ object Meals {
     val names = listOf("Petit-déjeuner", "Déjeuner", "Dîner", "Collations")
 }
 
+/** Modifier une ligne du journal : en grammes, ou en portions pour une recette (« Tajine (×1,5) »). */
+object EntryEdit {
+    private val portionsRe = Regex(""" \(×([0-9]+(?:[.,][0-9]+)?)\)$""")
+
+    /** Nom sans le nombre de portions, et ce nombre (1 s'il n'est pas indiqué). */
+    fun portions(name: String): Pair<String, Double> {
+        val m = portionsRe.find(name) ?: return name to 1.0
+        return name.substring(0, m.range.first) to (m.groupValues[1].replace(',', '.').toDoubleOrNull() ?: 1.0)
+    }
+
+    /** En grammes si la ligne en a, sinon en portions. */
+    fun amount(e: JournalEntry): Double = if (e.grams > 0) e.grams else portions(e.name).second
+
+    fun baseName(e: JournalEntry): String = if (e.grams > 0) e.name else portions(e.name).first
+
+    /** La ligne avec un autre nom, repas et quantité ; les valeurs suivent la quantité. */
+    fun apply(e: JournalEntry, name: String, meal: Int, amount: Double): JournalEntry {
+        val old = amount(e)
+        val values = if (old > 0) e.values.times(100.0 * amount / old) else e.values
+        val clean = name.trim().ifEmpty { baseName(e) }
+        return if (e.grams > 0) e.copy(name = clean, meal = meal, grams = amount, values = values)
+        else e.copy(name = clean + if (amount != 1.0) " (×${Quantities.format(amount)})" else "", meal = meal, values = values)
+    }
+}
+
 /** Base locale : produits scannés, journal, courses, placard, semaine. */
 class Db(context: Context) : SQLiteOpenHelper(context, "nutrifood.db", null, 1) {
     override fun onCreate(db: SQLiteDatabase) {
@@ -268,6 +293,12 @@ class Db(context: Context) : SQLiteOpenHelper(context, "nutrifood.db", null, 1) 
             }
         }
         return out
+    }
+
+    fun updateEntry(e: JournalEntry) {
+        writableDatabase.update("journal", ContentValues().apply {
+            put("meal", e.meal); put("name", e.name); put("grams", e.grams); put("json", e.values.toJson().toString())
+        }, "id = ?", arrayOf(e.id.toString()))
     }
 
     fun deleteEntry(id: Long) { writableDatabase.delete("journal", "id = ?", arrayOf(id.toString())) }

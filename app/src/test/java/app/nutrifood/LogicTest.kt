@@ -235,4 +235,21 @@ class LogicTest {
             assertEquals(q, Ciqual.bestMatch(foods, q)?.code, idx.bestMatch(q)?.code)
         }
     }
+
+    @Test fun journalEdits() {
+        val v = app.nutrifood.data.Nutrients(kcal = 200.0, proteins = 10.0)
+        val food = app.nutrifood.data.JournalEntry(1, java.time.LocalDate.of(2026, 12, 3), 0, "Riz cuit", 200.0, v, null)
+        val f2 = app.nutrifood.data.EntryEdit.apply(food, "Riz basmati", 2, 300.0)
+        assertEquals(300.0, f2.grams, 0.0); assertEquals(300.0, f2.values.kcal!!, 1e-9); assertEquals(15.0, f2.values.proteins!!, 1e-9)
+        assertEquals("Riz basmati", f2.name); assertEquals(2, f2.meal); assertEquals(1L, f2.id)
+        // Recette : en portions, le nombre suit le nom
+        val dish = food.copy(name = "Tajine (×1,5)", grams = 0.0, values = app.nutrifood.data.Nutrients(kcal = 900.0))
+        assertEquals("Tajine" to 1.5, app.nutrifood.data.EntryEdit.portions(dish.name))
+        assertEquals(1.5, app.nutrifood.data.EntryEdit.amount(dish), 0.0)
+        val d1 = app.nutrifood.data.EntryEdit.apply(dish, "Tajine", 1, 1.0)
+        assertEquals("Tajine", d1.name); assertEquals(600.0, d1.values.kcal!!, 1e-9); assertEquals(0.0, d1.grams, 0.0)
+        val d2 = app.nutrifood.data.EntryEdit.apply(d1, " ", 1, 2.0)
+        assertEquals("Tajine (×2)", d2.name); assertEquals(1200.0, d2.values.kcal!!, 1e-9)
+        assertEquals("Soupe (pois)" to 1.0, app.nutrifood.data.EntryEdit.portions("Soupe (pois)"))
+    }
 }

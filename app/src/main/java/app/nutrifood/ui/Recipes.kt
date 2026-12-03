@@ -28,6 +28,9 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Kitchen
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilterChip
@@ -70,7 +73,9 @@ import kotlinx.coroutines.withContext
 private val kinds = listOf("Plat", "Dessert", "Entrée", "Soupe", "Accompagnement", "Sauce", "Pain", "Boisson")
 
 /** Couleur et emoji d'une recette sans photo, selon son type. */
-fun recipeLook(r: Recipe): Pair<Color, String> = when (r.kinds.firstOrNull()) {
+fun recipeLook(r: Recipe): Pair<Color, String> = kindLook(r.kinds.firstOrNull())
+
+fun kindLook(kind: String?): Pair<Color, String> = when (kind) {
     "Dessert" -> Color(0xFFE8A0B4) to "🍰"
     "Plat" -> Color(0xFFE9A86A) to "🍲"
     "Entrée" -> Color(0xFF9CCB8B) to "🥗"
@@ -105,6 +110,7 @@ fun RecipesScreen(vm: AppViewModel) {
     var favOnly by rememberSaveable { mutableStateOf(false) }
     var cuisine by rememberSaveable { mutableStateOf<String?>(null) }
     var pickCuisine by remember { mutableStateOf(false) }
+    var showAll by rememberSaveable { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val c = MaterialTheme.colorScheme
 
@@ -112,6 +118,11 @@ fun RecipesScreen(vm: AppViewModel) {
     androidx.compose.runtime.LaunchedEffect(vm.pantrySearch) {
         vm.pantrySearch?.let { byIngredients = true; wanted = it; query = ""; vm.pantrySearch = null }
     }
+    // Accueil (conseils, idées, catégories) tant qu'on ne cherche rien et qu'aucun filtre n'est choisi
+    val filtering = kind != null || veg || favOnly || cuisine != null
+    val home = !byIngredients && query.isBlank() && !filtering && !showAll
+    fun clearAll() { kind = null; veg = false; favOnly = false; cuisine = null; showAll = false; query = "" }
+    androidx.activity.compose.BackHandler(enabled = !byIngredients && (filtering || showAll || query.isNotBlank())) { clearAll(); focus.clearFocus() }
 
     fun addWanted(s: String) {
         val t = s.trim().trimEnd(',')
@@ -151,7 +162,10 @@ fun RecipesScreen(vm: AppViewModel) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        Text("Recettes", fontSize = 30.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, top = 16.dp, end = 20.dp))
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, top = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Recettes", fontSize = 30.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            IconButton(onClick = { vm.push(Screen.Profile) }) { Icon(Icons.Rounded.Person, "Mon profil et objectifs") }
+        }
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
             listOf("Par nom", "Avec mes ingrédients").forEachIndexed { i, l ->
                 SegmentedButton(selected = byIngredients == (i == 1), onClick = { byIngredients = i == 1; query = "" },
@@ -188,7 +202,9 @@ fun RecipesScreen(vm: AppViewModel) {
                 TextButton(onClick = { wanted = emptyList() }) { Text("Tout retirer") }
             }
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+        if (!home) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+            if (!byIngredients && (filtering || showAll)) AssistChip(onClick = { clearAll() }, label = { Text("Accueil") }, modifier = Modifier.padding(horizontal = 4.dp),
+                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, Modifier.size(16.dp)) })
             FilterChip(favOnly, { favOnly = !favOnly }, label = { Text("Favoris") }, modifier = Modifier.padding(horizontal = 4.dp),
                 leadingIcon = { Icon(Icons.Rounded.Favorite, null, Modifier.size(16.dp)) })
             FilterChip(cuisine != null, { if (cuisine != null) cuisine = null else pickCuisine = true },
@@ -200,6 +216,9 @@ fun RecipesScreen(vm: AppViewModel) {
         if (pickCuisine) CuisineDialog(all.orEmpty(), { pickCuisine = false }) { cuisine = it; pickCuisine = false }
         val r = results
         when {
+            home -> RecipesHome(vm, all.orEmpty(), facts, profile, favorites,
+                onKind = { kind = it }, onVeg = { veg = true }, onFav = { favOnly = true }, onCuisine = { cuisine = it },
+                onPickCuisine = { pickCuisine = true }, onAll = { showAll = true })
             r == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() }
             byIngredients && wanted.isEmpty() -> Hint("Ajoute un ou plusieurs ingrédients : les recettes qui les ont tous s'affichent en premier, puis celles qui en ont une partie.")
             byIngredients && r.first.isEmpty() -> Hint("Aucune recette avec ces ingrédients. Essaie un nom plus simple (« poulet » plutôt que « blanc de poulet »).")
@@ -279,5 +298,98 @@ private fun RecipeRow(vm: AppViewModel, r: Recipe, favorites: Set<String>, note:
             if (r.id in favorites) Icon(Icons.Rounded.Favorite, "Retirer des favoris", tint = c.primary)
             else Icon(Icons.Rounded.FavoriteBorder, "Ajouter aux favoris", tint = c.onSurfaceVariant)
         }
+    }
+}
+
+/** Accueil des recettes : mon objectif, idées pour aujourd'hui, puis des catégories à parcourir. */
+@Composable
+private fun RecipesHome(
+    vm: AppViewModel, all: List<Recipe>, facts: Map<String, app.nutrifood.data.RecipeFacts>?, profile: app.nutrifood.data.Profile, favorites: Set<String>,
+    onKind: (String) -> Unit, onVeg: () -> Unit, onFav: () -> Unit, onCuisine: (String) -> Unit, onPickCuisine: () -> Unit, onAll: () -> Unit,
+) {
+    val c = MaterialTheme.colorScheme
+    val goals by vm.app.goals.values.collectAsStateWithLifecycle()
+    val today by produceState(app.nutrifood.data.Nutrients(), vm.revision) {
+        value = withContext(Dispatchers.IO) { vm.db.entries(java.time.LocalDate.now()).fold(app.nutrifood.data.Nutrients()) { a, e -> a + e.values } }
+    }
+    val kcalLeft = goals.kcal - (today.kcal ?: 0.0)
+    val protLeft = goals.proteins - (today.proteins ?: 0.0)
+    val ideas by produceState<List<Recipe>?>(null, all, facts, profile, kcalLeft.toInt() / 50, protLeft.toInt() / 10) {
+        val f = facts ?: return@produceState
+        value = withContext(Dispatchers.Default) { app.nutrifood.data.Advice.recipes(all, f, profile, kcalLeft, protLeft, limit = 12).map { it.first } }
+    }
+    val cuisines = remember(all) {
+        all.mapNotNull { it.origins.firstOrNull() }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(12).map { it.key }
+    }
+    LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+        // Mon objectif
+        item {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(16.dp)).background(c.secondaryContainer)
+                .clickable { vm.push(if (profile.complete) Screen.Advice else Screen.Profile) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(if (profile.complete) "Objectif : ${profile.goal.label.lowercase()}" else "Règle ton objectif",
+                        fontWeight = FontWeight.SemiBold, color = c.onSecondaryContainer)
+                    Text(if (!profile.complete) "Poids, taille, objectif, allergies : pour des idées et des conseils adaptés"
+                        else "Aujourd'hui : " + (if (kcalLeft >= 0) "reste ${kcalLeft.toInt()} kcal" else "${(-kcalLeft).toInt()} kcal de plus") +
+                            (if (protLeft > 0) ", ${protLeft.toInt()} g de protéines" else ", protéines atteintes") + " · voir les conseils",
+                        fontSize = 13.sp, color = c.onSecondaryContainer)
+                }
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = c.onSecondaryContainer)
+            }
+        }
+        // Idées pour aujourd'hui
+        item {
+            Section(if (profile.goal == app.nutrifood.data.Goal.MAINTAIN) "Idées pour aujourd'hui" else "Idées pour ${profile.goal.label.replaceFirstChar { it.lowercase() }}")
+            val list = ideas
+            when {
+                list == null -> Text("Calcul des valeurs des recettes…", fontSize = 13.sp, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+                list.isEmpty() -> Text("Pas d'idée qui tienne dans ce qu'il reste aujourd'hui.", fontSize = 13.sp, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+                else -> androidx.compose.foundation.lazy.LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(list, key = { it.id }) { r -> RecipeCard(vm, r, facts?.get(r.id)?.kcal) }
+                }
+            }
+        }
+        // Parcourir
+        item {
+            Section("Parcourir")
+            FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (favorites.isNotEmpty()) BrowseTile("❤️", "Favoris (${favorites.size})", onFav)
+                BrowseTile("🥕", "Végétarien", onVeg)
+                kinds.forEach { k ->
+                    BrowseTile(kindLook(k).second, k) { onKind(k) }
+                }
+            }
+        }
+        item {
+            Section("Cuisines du monde")
+            FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                cuisines.forEach { k -> AssistChip(onClick = { onCuisine(k) }, label = { Text(k.replaceFirstChar { it.uppercase() }) }) }
+                AssistChip(onClick = onPickCuisine, label = { Text("Toutes les cuisines…") }, leadingIcon = { Icon(Icons.Rounded.Search, null, Modifier.size(16.dp)) })
+            }
+        }
+        item {
+            TextButton(onClick = onAll, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) { Text("Voir toutes les recettes (${all.size})") }
+        }
+    }
+}
+
+@Composable
+private fun BrowseTile(emoji: String, label: String, onClick: () -> Unit) {
+    Row(Modifier.padding(vertical = 4.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable(onClick = onClick)
+        .padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(emoji, fontSize = 16.sp); Spacer(Modifier.width(8.dp)); Text(label, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun RecipeCard(vm: AppViewModel, r: Recipe, kcal: Double?) {
+    val (bg, emoji) = recipeLook(r)
+    Column(Modifier.width(150.dp).clip(RoundedCornerShape(14.dp)).clickable { vm.push(Screen.RecipeView(r.id)) }) {
+        Box(Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(14.dp)).background(bg.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
+            Text(emoji, fontSize = 40.sp)
+            r.imageUrl?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        }
+        Text(r.altTitle ?: r.title, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+        kcal?.let { Text("≈ ${it.toInt()} kcal / pers.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }

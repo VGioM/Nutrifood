@@ -168,6 +168,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         db.deleteEntry(e.id); withContext(Dispatchers.Main) { changed() }
     }
 
+    fun updateEntry(e: JournalEntry) = viewModelScope.launch(Dispatchers.IO) { db.updateEntry(e); withContext(Dispatchers.Main) { changed() } }
+
     fun restoreEntry(e: JournalEntry) = viewModelScope.launch(Dispatchers.IO) { db.restoreEntry(e); withContext(Dispatchers.Main) { changed() } }
 
     fun searchFoods(q: String): List<CiqualFood> = Ciqual.search(app.foods.all, q)
