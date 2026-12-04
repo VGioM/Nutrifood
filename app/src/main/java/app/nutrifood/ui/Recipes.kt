@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.AddShoppingCart
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Kitchen
@@ -293,6 +294,10 @@ private fun RecipeRow(vm: AppViewModel, r: Recipe, favorites: Set<String>, note:
             Text(note ?: listOfNotNull(r.kinds.firstOrNull(), r.origins.firstOrNull()?.replaceFirstChar { it.uppercase() },
                 "${r.ingredients.size} ingrédients", if (r.own) "ma recette" else null).joinToString(" · "),
                 fontSize = 13.sp, color = if (note != null) c.primary else c.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        // Les ingrédients de la recette (pour le nombre de parts prévu) partent dans la liste de courses
+        IconButton(onClick = { vm.addToShopping(r, r.lines.filter { !it.header }.map { it.text }, 1.0) }) {
+            Icon(Icons.Rounded.AddShoppingCart, "Ajouter les ingrédients aux courses", tint = c.onSurfaceVariant)
         }
         IconButton(onClick = { vm.recipes.toggleFavorite(r.id) }) {
             if (r.id in favorites) Icon(Icons.Rounded.Favorite, "Retirer des favoris", tint = c.primary)

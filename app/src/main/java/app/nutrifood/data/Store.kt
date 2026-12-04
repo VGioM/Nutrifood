@@ -131,14 +131,17 @@ class RecipeFactsStore(private val context: Context, private val recipes: Recipe
     val facts: StateFlow<Map<String, RecipeFacts>?> = _facts.asStateFlow()
     private val mutex = kotlinx.coroutines.sync.Mutex()
 
-    suspend fun ensure(): Map<String, RecipeFacts> = mutex.withLock {
+    /**
+     * Valeurs de toutes les recettes. Lues tout de suite dans le fichier quand il est à jour ; sinon
+     * calculées (sur un seul fil, et après [wait] secondes pour laisser la liste s'afficher d'abord).
+     */
+    suspend fun ensure(wait: Boolean = true): Map<String, RecipeFacts> = mutex.withLock {
         _facts.value?.let { return it }
-        // Un seul fil, et pas tout de suite : la liste des recettes s'affiche d'abord
         withContext(Dispatchers.Default.limitedParallelism(1)) {
             recipes.load()
-            kotlinx.coroutines.delay(3000)
             val list = recipes.all.value.orEmpty()
-            val version = "${app.nutrifood.BuildConfig.VERSION_CODE}-${list.size}-${list.sumOf { it.id.hashCode().toLong() }}"
+            // Change seulement si les recettes ou la façon de calculer changent (pas à chaque version de l'appli)
+            val version = "$CALC_VERSION-${list.size}-${list.sumOf { it.id.hashCode().toLong() }}"
             val file = File(context.filesDir, "recettes-valeurs.json")
             val cached = runCatching { JSONObject(file.readText()).takeIf { it.optString("v") == version } }.getOrNull()
             val map = HashMap<String, RecipeFacts>()
@@ -151,10 +154,11 @@ class RecipeFactsStore(private val context: Context, private val recipes: Recipe
                         a.getString(5).split(',').mapNotNull { n -> Allergen.entries.firstOrNull { it.name == n } }.toSet(), a.getBoolean(6), a.getBoolean(7))
                 }
             }
-            val index = CiqualIndex(foods.all)
             val missing = list.filter { it.id !in map }
+            if (missing.isNotEmpty() && wait) kotlinx.coroutines.delay(3000)
+            val index = if (missing.isEmpty()) null else CiqualIndex(foods.all)
             missing.forEach { r ->
-                val e = RecipeNutrition.estimate(r, index)
+                val e = RecipeNutrition.estimate(r, index!!)
                 val lines = r.ingredients.map { it.text + " " + it.keys.joinToString(" ") }
                 map[r.id] = RecipeFacts(e.perServing.kcal, e.perServing.proteins, e.perServing.carbs, e.perServing.fat,
                     e.known >= 2 && e.known * 2 >= e.total, Dietary.allergensIn(lines),
@@ -173,6 +177,11 @@ class RecipeFactsStore(private val context: Context, private val recipes: Recipe
             _facts.value = map
             map
         }
+    }
+
+    companion object {
+        /** À augmenter quand le calcul (RecipeNutrition, Dietary) change : les valeurs gardées sont alors refaites. */
+        const val CALC_VERSION = 2
     }
 
     /** Une recette ajoutée ou modifiée : ses valeurs sont recalculées. */

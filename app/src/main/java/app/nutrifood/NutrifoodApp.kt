@@ -38,6 +38,13 @@ class NutrifoodApp : Application(), coil3.SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         // Recettes chargées dès le lancement, avant même l'écran
-        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch { recipes.load() }
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            recipes.load()
+            // Puis, sans gêner l'affichage : valeurs des recettes (fichier gardé) et table des aliments
+            facts.ensure()
+            foods.all
+        }
+        // Et en arrière-plan, même si l'appli est fermée (après une installation ou une mise à jour)
+        app.nutrifood.data.PrepareWorker.enqueue(this)
     }
 }
