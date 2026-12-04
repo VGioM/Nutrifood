@@ -18,7 +18,7 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
 /**
- * Sauvegarde automatique : une par jour dans le dossier choisi. Vérifiée toutes les heures et vers
+ * Sauvegarde automatique : une par jour dans le dossier choisi. Vérifiée toutes les 6 heures et vers
  * 23 h 50 : la sauvegarde du jour est écrite si elle manque, ou réécrite si les données ont changé
  * depuis la dernière (sinon rien n'est écrit : pas de travail inutile pour la batterie).
  */
@@ -39,7 +39,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             val wm = WorkManager.getInstance(context)
             if (!on) { wm.cancelUniqueWork(NAME); return }
             wm.enqueueUniquePeriodicWork(NAME, ExistingPeriodicWorkPolicy.UPDATE,
-                PeriodicWorkRequestBuilder<BackupWorker>(1, TimeUnit.HOURS).build())
+                PeriodicWorkRequestBuilder<BackupWorker>(6, TimeUnit.HOURS).build())
             now(context)
         }
 

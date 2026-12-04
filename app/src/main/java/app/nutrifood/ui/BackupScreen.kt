@@ -67,7 +67,7 @@ fun BackupScreen(vm: AppViewModel) {
             Head("Sauvegarde automatique")
             val dir = backup.folder
             if (dir == null) {
-                Text("Chaque jour, Nutrifood écrit une sauvegarde dans le dossier de ton choix, rangée par année, mois et semaine, et garde les 14 dernières. Elle est mise à jour dans l'heure quand tes données changent, et une dernière fois vers 23 h 50.", fontSize = 14.sp, color = c.onSurfaceVariant)
+                Text("Chaque jour, Nutrifood écrit une sauvegarde dans le dossier de ton choix, rangée par année, mois et semaine, et garde les 14 dernières. Elle est mise à jour dans les 6 heures quand tes données changent, et une dernière fois vers 23 h 50.", fontSize = 14.sp, color = c.onSurfaceVariant)
                 Button(onClick = { folder.launch(null) }, modifier = Modifier.padding(top = 8.dp)) { Text("Choisir un dossier") }
             } else {
                 Text("Dossier : ${backup.folderName() ?: "choisi"}", fontWeight = FontWeight.Medium)
