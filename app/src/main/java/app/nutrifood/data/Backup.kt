@@ -129,25 +129,19 @@ class Backup(private val context: Context, private val db: Db, private val recip
         runCatching { DocumentsContract.getTreeDocumentId(u).substringAfter(':').ifBlank { "Stockage" } }.getOrNull()
     }
 
-    /** Écrit la sauvegarde du jour dans le dossier choisi (remplace celle du jour) et garde les [keep] plus récentes. */
+    /**
+     * Écrit la sauvegarde du jour dans le dossier choisi, rangée par année / mois / semaine (remplace
+     * celle du jour), et garde les [keep] plus récentes.
+     */
     fun saveToFolder(keep: Int = 14) {
         val tree = folder ?: return
         try {
-            val r = context.contentResolver
-            val rootId = DocumentsContract.getTreeDocumentId(tree)
-            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, rootId)
-            val existing = HashMap<String, String>()
-            r.query(children, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { c ->
-                while (c.moveToNext()) existing[c.getString(1)] = c.getString(0)
-            } ?: error("dossier inaccessible")
-            val name = BackupFormat.fileName(LocalDate.now())
-            val doc = existing[name]?.let { DocumentsContract.buildDocumentUriUsingTree(tree, it) }
-                ?: DocumentsContract.createDocument(r, DocumentsContract.buildDocumentUriUsingTree(tree, rootId), "application/json", name)
-                ?: error("impossible de créer le fichier")
-            r.openOutputStream(doc, "wt")!!.use { it.write(export().toByteArray()) }
-            BackupFormat.toPrune((existing.keys + name).toList(), keep).forEach { old ->
-                existing[old]?.let { runCatching { DocumentsContract.deleteDocument(r, DocumentsContract.buildDocumentUriUsingTree(tree, it)) } }
-            }
+            val f = CalendarFolder(context.contentResolver, tree)
+            if (!f.accessible()) error("dossier inaccessible")
+            val auto = { n: String -> Regex("""Nutrifood-\d{4}-\d{2}-\d{2}\.json""").matches(n) }
+            f.tidy(auto)
+            f.write(BackupFormat.fileName(LocalDate.now()), "application/json", export().toByteArray(), auto)
+            f.prune(auto, keep)
             settings.edit().putLong("derniere", System.currentTimeMillis()).remove("erreur").apply()
             // Entrepôt (s'il est installé) envoie tout de suite la sauvegarde vers l'ordinateur
             runCatching { context.sendBroadcast(android.content.Intent("app.entrepot.SAUVEGARDE_PRETE").setPackage("app.entrepot")) }

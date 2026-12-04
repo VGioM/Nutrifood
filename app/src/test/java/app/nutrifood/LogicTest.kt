@@ -330,4 +330,12 @@ class LogicTest {
         assertTrue(app.nutrifood.data.Stats.isFruitVeg(app.nutrifood.data.CiqualFood("1", "Carotte, cuite", "", "fruits, légumes, légumineuses et oléagineux", app.nutrifood.data.Nutrients())))
         assertFalse(app.nutrifood.data.Stats.isFruitVeg(app.nutrifood.data.CiqualFood("2", "Noix de cajou, grillée", "", "fruits, légumes, légumineuses et oléagineux", app.nutrifood.data.Nutrients())))
     }
+
+    @org.junit.Test fun calendarFolders() {
+        org.junit.Assert.assertEquals(listOf("2026", "12 - Décembre", "Semaine 49 (30 nov. - 6 déc.)"), app.nutrifood.data.CalendarFolder.path(java.time.LocalDate.of(2026, 12, 3)))
+        org.junit.Assert.assertEquals(listOf("2027", "01 - Janvier", "Semaine 53 (28 déc. - 3 janv.)"), app.nutrifood.data.CalendarFolder.path(java.time.LocalDate.of(2027, 1, 1)))
+        org.junit.Assert.assertEquals(java.time.LocalDate.of(2026, 11, 4), app.nutrifood.data.CalendarFolder.dateIn("Nutrifood-2026-11-04.json"))
+        org.junit.Assert.assertTrue(app.nutrifood.data.CalendarFolder.isCalendarName("12 - Décembre"))
+        org.junit.Assert.assertFalse(app.nutrifood.data.CalendarFolder.isCalendarName("Mes recettes"))
+    }
 }
