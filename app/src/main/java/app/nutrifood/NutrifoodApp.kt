@@ -47,5 +47,7 @@ class NutrifoodApp : Application(), coil3.SingletonImageLoader.Factory {
         }
         // Et en arrière-plan, même si l'appli est fermée (après une installation ou une mise à jour)
         app.nutrifood.data.PrepareWorker.enqueue(this)
+        // Sauvegarde du jour (si elle manque) : planifiée toutes les 6 h et vérifiée maintenant
+        if (backup.folder != null) app.nutrifood.data.BackupWorker.schedule(this, true)
     }
 }

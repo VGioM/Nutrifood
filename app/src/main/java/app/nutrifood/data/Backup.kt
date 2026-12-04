@@ -124,14 +124,20 @@ class Backup(private val context: Context, private val db: Db, private val recip
     val lastAuto: Long get() = settings.getLong("derniere", 0)
     val lastError: String? get() = settings.getString("erreur", null)
 
+    /** La sauvegarde du jour est-elle déjà dans le dossier ? (une par jour, même si rien n'a changé) */
+    fun doneToday(): Boolean {
+        val tree = folder ?: return true
+        return runCatching { CalendarFolder(context.contentResolver, tree).hasDay(LocalDate.now()) { Regex("""Nutrifood-\d{4}-\d{2}-\d{2}\.json""").matches(it) } }.getOrDefault(false)
+    }
+
     /** Nom lisible du dossier choisi. */
     fun folderName(): String? = folder?.let { u ->
         runCatching { DocumentsContract.getTreeDocumentId(u).substringAfter(':').ifBlank { "Stockage" } }.getOrNull()
     }
 
     /**
-     * Écrit la sauvegarde du jour dans le dossier choisi, rangée par année / mois / semaine (remplace
-     * celle du jour), et garde les [keep] plus récentes.
+     * Écrit la sauvegarde du jour dans le dossier choisi, rangée par année / mois / semaine (remplace celle
+     * du jour), range les sauvegardes mal placées et garde les [keep] plus récentes.
      */
     fun saveToFolder(keep: Int = 14) {
         val tree = folder ?: return
@@ -139,9 +145,7 @@ class Backup(private val context: Context, private val db: Db, private val recip
             val f = CalendarFolder(context.contentResolver, tree)
             if (!f.accessible()) error("dossier inaccessible")
             val auto = { n: String -> Regex("""Nutrifood-\d{4}-\d{2}-\d{2}\.json""").matches(n) }
-            f.tidy(auto)
-            f.write(BackupFormat.fileName(LocalDate.now()), "application/json", export().toByteArray(), auto)
-            f.prune(auto, keep)
+            f.saveDaily(BackupFormat.fileName(LocalDate.now()), "application/json", export().toByteArray(), keep, auto)
             settings.edit().putLong("derniere", System.currentTimeMillis()).remove("erreur").apply()
             // Entrepôt (s'il est installé) envoie tout de suite la sauvegarde vers l'ordinateur
             runCatching { context.sendBroadcast(android.content.Intent("app.entrepot.SAUVEGARDE_PRETE").setPackage("app.entrepot")) }
