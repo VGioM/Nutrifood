@@ -67,16 +67,22 @@ fun BackupScreen(vm: AppViewModel) {
                 "Un seul fichier .json, lisible, à garder où tu veux (dossier du téléphone, carte SD, Nextcloud, Proton Drive…).", fontSize = 14.sp)
 
             Head("Sauvegarde automatique")
+            Text("Comment ça marche :\n" +
+                "• Un fichier par jour, rangé dans le dossier choisi par année, mois et semaine (2026 › 12 - Décembre › Semaine 49…).\n" +
+                "• Toutes les 6 heures, même Nutrifood fermée, l'appli regarde si tu as changé quelque chose (repas, pesée, courses…). Si oui, le fichier du jour est remplacé par une version à jour ; sinon, rien n'est écrit (pas de batterie gaspillée).\n" +
+                "• Le fichier du jour est toujours créé, même si tu n'as rien noté.\n" +
+                "• Chaque fichier contient tout ton journal, et chaque repas garde son jour : un repas d'hier noté aujourd'hui compte bien pour hier, et un jour sans sauvegarde (téléphone éteint) ne fait rien perdre.\n" +
+                "• Les 14 derniers fichiers sont gardés, les plus anciens effacés.",
+                fontSize = 14.sp, color = c.onSurfaceVariant, modifier = Modifier.padding(bottom = 8.dp))
             val dir = backup.folder
             if (dir == null) {
-                Text("Chaque jour, Nutrifood écrit une sauvegarde dans le dossier de ton choix, rangée par année, mois et semaine, et garde les 14 dernières. Elle est mise à jour dans les 6 heures quand tes données changent.", fontSize = 14.sp, color = c.onSurfaceVariant)
                 Button(onClick = { folder.launch(null) }, modifier = Modifier.padding(top = 8.dp)) { Text("Choisir un dossier") }
             } else {
                 Text("Dossier : ${backup.folderName() ?: "choisi"}", fontWeight = FontWeight.Medium)
                 Text(if (backup.lastAuto > 0) "Dernière sauvegarde : " + when_.format(Instant.ofEpochMilli(backup.lastAuto).atZone(ZoneId.systemDefault()))
                     else "Pas encore de sauvegarde", fontSize = 14.sp, color = c.onSurfaceVariant)
                 backup.lastError?.let { Text("Dernier essai raté : $it", fontSize = 14.sp, color = c.error) }
-                Text("Une par jour (${BackupFormat.fileName(LocalDate.now())}…), les 14 plus récentes sont gardées.", fontSize = 13.sp, color = c.onSurfaceVariant)
+                Text("Fichier d'aujourd'hui : ${BackupFormat.fileName(LocalDate.now())}", fontSize = 13.sp, color = c.onSurfaceVariant)
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { vm.backupNow() }, modifier = Modifier.weight(1f)) { Text("Sauvegarder maintenant") }
                     OutlinedButton(onClick = { folder.launch(dir) }, modifier = Modifier.weight(1f)) { Text("Changer") }
