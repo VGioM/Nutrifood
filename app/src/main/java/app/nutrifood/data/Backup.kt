@@ -147,6 +147,7 @@ class Backup(private val context: Context, private val db: Db, private val recip
             val auto = { n: String -> Regex("""Nutrifood-\d{4}-\d{2}-\d{2}\.json""").matches(n) }
             f.saveDaily(BackupFormat.fileName(LocalDate.now()), "application/json", export().toByteArray(), keep, auto)
             settings.edit().putLong("derniere", System.currentTimeMillis()).remove("erreur").apply()
+            Freshness.saved(context)
             // Entrepôt (s'il est installé) envoie tout de suite la sauvegarde vers l'ordinateur
             runCatching { context.sendBroadcast(android.content.Intent("app.entrepot.SAUVEGARDE_PRETE").setPackage("app.entrepot")) }
         } catch (e: Exception) {
