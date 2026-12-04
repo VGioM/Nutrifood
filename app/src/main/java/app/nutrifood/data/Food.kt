@@ -198,8 +198,9 @@ object RecipeNutrition {
         Regex("""^(kg|kilos?)\b""") to 1000.0, Regex("""^(g|gr|grammes?)\b""") to 1.0, Regex("""^mg\b""") to 0.001,
         Regex("""^(l|litres?)\b""") to 1000.0, Regex("""^(dl|décilitres?)\b""") to 100.0, Regex("""^(cl|centilitres?)\b""") to 10.0,
         Regex("""^(ml|millilitres?)\b""") to 1.0,
-        Regex("""^(c\.?\s*à\s*s\.?|cs\b|cuil+(?:\.|ères?|ère)?\s*à\s*soupe|cuillères? à soupe)""") to 15.0,
-        Regex("""^(c\.?\s*à\s*c\.?|cc\b|cuil+(?:\.|ères?|ère)?\s*à\s*café|cuillères? à café)""") to 5.0,
+        // Formes longues d'abord : sinon « c. à soupe » s'arrête à « c. à s » et laisse « oupe d'huile »
+        Regex("""^(cuillères? à soupe|cuil+(?:\.|ères?|ère)?\s*à\s*soupe|c\.?\s*à\s*soupe|c\.?\s*à\s*s\.?|cs\b)""") to 15.0,
+        Regex("""^(cuillères? à café|cuil+(?:\.|ères?|ère)?\s*à\s*café|c\.?\s*à\s*café|c\.?\s*à\s*c\.?|cc\b)""") to 5.0,
         Regex("""^(verres?)\b""") to 200.0, Regex("""^(tasses?|bols?)\b""") to 240.0, Regex("""^(pincées?)\b""") to 0.5,
         Regex("""^(noix)\b""") to 10.0, Regex("""^(gousses?)\b""") to 5.0, Regex("""^(tranches?)\b""") to 30.0,
         Regex("""^(sachets?)\b""") to 10.0, Regex("""^(boîtes?)\b""") to 400.0, Regex("""^(pots?)\b""") to 125.0,

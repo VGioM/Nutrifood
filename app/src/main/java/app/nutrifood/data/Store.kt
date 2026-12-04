@@ -181,7 +181,7 @@ class RecipeFactsStore(private val context: Context, private val recipes: Recipe
 
     companion object {
         /** À augmenter quand le calcul (RecipeNutrition, Dietary) change : les valeurs gardées sont alors refaites. */
-        const val CALC_VERSION = 2
+        const val CALC_VERSION = 3
     }
 
     /** Une recette ajoutée ou modifiée : ses valeurs sont recalculées. */

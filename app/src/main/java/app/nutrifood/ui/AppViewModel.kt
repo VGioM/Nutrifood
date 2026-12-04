@@ -28,6 +28,7 @@ import app.nutrifood.data.Quantities
 import app.nutrifood.data.Recipe
 import app.nutrifood.data.RecipeNutrition
 import app.nutrifood.data.ShoppingItem
+import app.nutrifood.data.ShopsWorker
 import app.nutrifood.update.Updater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -52,6 +53,7 @@ sealed interface Screen {
     data object Advice : Screen
     data object Stats : Screen
     data object Backup : Screen
+    data object Stores : Screen
 }
 
 enum class Tab(val label: String) { RECIPES("Recettes"), SCAN("Scanner"), JOURNAL("Journal"), SHOPPING("Courses"), MORE("Plus") }
@@ -93,6 +95,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Ajoute les ingrédients (à la bonne quantité) à la liste de courses. */
     fun addToShopping(r: Recipe, lines: List<String>, factor: Double) = viewModelScope.launch(Dispatchers.IO) {
         val n = db.addShopping(lines.map { Quantities.scale(it, factor) }, r.title)
+        if (n > 0) ShopsWorker.enqueue(app)
         withContext(Dispatchers.Main) {
             changed()
             say(when (n) { 0 -> "Déjà dans la liste de courses"; 1 -> "1 ingrédient ajouté aux courses"; else -> "$n ingrédients ajoutés aux courses" })
@@ -187,7 +190,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     // ------------------------------------------------------------------ courses, placard, semaine
 
     fun shopping(): List<ShoppingItem> = db.shopping()
-    fun addShopping(text: String) { db.addShopping(listOf(text), null); changed() }
+    fun addShopping(text: String) { db.addShopping(listOf(text), null); changed(); ShopsWorker.enqueue(app) }
     fun toggle(item: ShoppingItem) { db.setChecked(item.id, !item.checked); changed() }
     fun deleteShopping(item: ShoppingItem) { db.deleteShopping(item.id); changed() }
     fun clearChecked() { db.clearChecked(); changed() }

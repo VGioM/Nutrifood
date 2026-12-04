@@ -3,6 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools">
     <!-- Internet : produits (Open Food Facts), photos des recettes, import d'une recette depuis un lien, mises à jour -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Magasins proches (à 1 km près seulement), sur demande dans « Où faire mes courses ? » -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.VIBRATE" />

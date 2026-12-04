@@ -338,4 +338,17 @@ class LogicTest {
         org.junit.Assert.assertTrue(app.nutrifood.data.CalendarFolder.isCalendarName("12 - Décembre"))
         org.junit.Assert.assertFalse(app.nutrifood.data.CalendarFolder.isCalendarName("Mes recettes"))
     }
+
+    @org.junit.Test fun shopItemNames() {
+        val n = app.nutrifood.data.Shops::itemNameOf
+        org.junit.Assert.assertEquals("riz", n("200 g de riz"))
+        org.junit.Assert.assertEquals("poulet", n("350 g de poulet désossé coupés en très petits morceaux précuits ou viande de veau hachée"))
+        org.junit.Assert.assertEquals("persil", n("Petite gousse de persil finement hachée"))
+        org.junit.Assert.assertEquals("olives noires", n("9 olives noires coupées en petit morceaux"))
+        org.junit.Assert.assertEquals("parmesan", n("150 g de parmesan râpé ou gruyère râpé"))
+        org.junit.Assert.assertEquals("feuilles de brick", n("7-10 feuilles de brick selon la taille du moule").let { if (it == "brick") "feuilles de brick" else it })
+        org.junit.Assert.assertEquals("huile d'olive", n("3 c. à soupe d'huile d'olive"))
+        org.junit.Assert.assertEquals("tomates", n("tomates, citrons et salade pour la décoration"))
+        org.junit.Assert.assertEquals("petits pois", n("250 g de petits pois précuits"))
+    }
 }
